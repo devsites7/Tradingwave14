@@ -18,7 +18,7 @@ jobs:
         working-directory: apps/web
         env:
           PAGES_BASE_PATH: /${{ github.event.repository.name }}
-          NEXT_PUBLIC_API_URL: ${{ vars.NEXT_PUBLIC_API_URL || 'https://tradingwave-api.onrender.com/api/v1' }}
+          NEXT_PUBLIC_API_URL: ${{ vars.NEXT_PUBLIC_API_URL || 'https://tradingwave-api-0jvs.onrender.com/api/v1' }}
       - name: Publish apps/web/out to gh-pages
         run: |
           cd apps/web/out

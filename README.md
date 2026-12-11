@@ -176,7 +176,7 @@ exchanges: `python services/api/scripts/market_smoke.py`. All variables are in [
 ## Live demo (GitHub Pages)
 
 The web front end is published at **https://devsites7.github.io/Tradingwave14/**. It is a static build that talks to the
-API set through the repository variable `NEXT_PUBLIC_API_URL` (default `https://tradingwave-api.onrender.com/api/v1`).
+API set through the repository variable `NEXT_PUBLIC_API_URL` (default `https://tradingwave-api-0jvs.onrender.com/api/v1`).
 The free API host sleeps when idle: the portal shows "Connecting…" while it wakes, then an offline state if it cannot be
 reached — never fake data. The API on Render must be redeployed from this repository for the `/market/*` endpoints to exist.
 
