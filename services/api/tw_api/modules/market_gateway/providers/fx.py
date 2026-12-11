@@ -23,8 +23,9 @@ class Frankfurter(Provider):
     name = "frankfurter"
     label = "ECB reference rates via Frankfurter"
     url = "https://www.ecb.europa.eu/stats/policy_and_exchange_rates/euro_reference_exchange_rates/html/index.en.html"
-    data_status = Status.DELAYED
+    data_status = Status.DAILY_REFERENCE
     kinds = frozenset({"fx"})
+    venue = "European Central Bank (reference rate)"
     freshness = 4 * 86400.0      # weekends + holidays between fixes
     quote_ttl = 1800.0
     terms_note = ("Euro foreign exchange reference rates published by the European Central Bank (source: ECB), served by "

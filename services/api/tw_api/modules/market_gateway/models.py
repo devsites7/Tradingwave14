@@ -7,7 +7,9 @@ from typing import Any
 
 class Status(str, Enum):
     LIVE = "live"                    # real-time from the source (streamed or polled within seconds)
-    DELAYED = "delayed"              # source publishes with a delay (exchange delay, daily reference rate)
+    DELAYED = "delayed"              # source publishes with an exchange/vendor delay
+    DAILY_REFERENCE = "daily_reference"  # official once-a-day reference fix (e.g. ECB); never a live quote
+    MARKET_CLOSED = "market_closed"  # real last value; the instrument's market is closed now
     STALE = "stale"                  # real value, but older than the freshness budget for its status
     AWAITING_FEED = "awaiting_feed"  # no licensed provider configured: no number is shown
     OFFLINE = "offline"              # provider configured but unreachable and nothing cached
@@ -31,6 +33,8 @@ class Quote:
     source_url: str | None = None
     change_basis: str | None = None     # e.g. "prev close", "24h rolling", "prev ECB fix"
     note: str | None = None
+    provider: str | None = None         # provider id (coinbase, kraken, frankfurter, ...)
+    venue: str | None = None            # exchange/venue the price was printed on (e.g. "Coinbase Exchange", "Kraken", "ECB")
 
     def to_dict(self) -> dict[str, Any]:
         d = asdict(self)
@@ -93,4 +97,8 @@ class ProviderHealth:
     failures: int = 0
     backoff_until: float | None = None
     calls: int = 0
+    errors_total: int = 0
+    rate_limited_until: float | None = None
+    rate_limit_hits: int = 0
+    latency_ms_avg: float | None = None
     extra: dict[str, Any] = field(default_factory=dict)

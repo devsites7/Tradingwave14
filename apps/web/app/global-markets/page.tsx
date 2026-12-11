@@ -8,7 +8,7 @@ export default function Page() {
   return (
     <PageShell>
       <PageHero eyebrow="Global markets" title="Wall Street to Tokyo, in your time zone." sub="S&P 500, Nasdaq, Dow, FTSE 100, DAX, CAC 40, STOXX 600, Nikkei 225, Hang Seng, Shanghai Composite and KOSPI — with exchange sessions and official holiday calendars where loaded." />
-      <MarketBoard overview={{ only: ["us", "europe", "asia"], title: "Global indices" }} sessions={{ regions: ["us", "europe", "asia"], title: "Global exchange sessions" }} news={{ initial: "global", limit: 9, title: "Global news" }} calendar />
+      <MarketBoard overview={{ only: ["us", "europe", "asia", "stocks"], title: "Global indices and stocks" }} sessions={{ regions: ["us", "europe", "asia"], title: "Global exchange sessions" }} news={{ initial: "global", limit: 9, title: "Global news" }} calendar />
     </PageShell>
   );
 }

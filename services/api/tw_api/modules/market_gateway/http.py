@@ -13,7 +13,7 @@ import httpx
 from .models import ProviderHealth
 
 log = logging.getLogger("tw_api.market")
-USER_AGENT = "TradingWave-MarketGateway/1.0 (+https://github.com/devcog25777/tradingwave13)"
+USER_AGENT = "TradingWave-MarketGateway/1.0 (+https://github.com/devsites7/Tradingwave14)"
 
 
 class UpstreamError(Exception):
@@ -42,6 +42,7 @@ class ProviderClient:
     def _fail(self, msg: str, retry_after: float | None = None) -> None:
         h = self.health
         h.failures += 1
+        h.errors_total += 1
         h.last_error = msg[:200]
         delay = retry_after if retry_after else min(self._max, self._base * (2 ** min(h.failures - 1, 8)))
         delay *= 1 + random.random() * 0.2
@@ -67,6 +68,7 @@ class ProviderClient:
                 await asyncio.sleep(wait)
             self._last_call = self._clock()
         self.health.calls += 1
+        t0 = time.perf_counter()
         try:
             async with httpx.AsyncClient(transport=self._transport, timeout=self._timeout,
                                          headers={"User-Agent": USER_AGENT, **(headers or {})},
@@ -77,7 +79,10 @@ class ProviderClient:
             raise UpstreamError(str(exc)) from None
         if r.status_code == 429:
             ra = r.headers.get("retry-after")
-            self._fail("rate limited (429)", float(ra) if ra and ra.isdigit() else 60.0)
+            wait = float(ra) if ra and ra.isdigit() else 60.0
+            self.health.rate_limit_hits += 1
+            self.health.rate_limited_until = self._clock() + wait
+            self._fail("rate limited (429)", wait)
             raise UpstreamError("rate limited")
         if r.status_code >= 400:
             self._fail(f"HTTP {r.status_code}")
@@ -88,4 +93,7 @@ class ProviderClient:
             self._fail("invalid JSON")
             raise UpstreamError("invalid JSON") from None
         self._ok()
+        ms = (time.perf_counter() - t0) * 1000
+        h = self.health
+        h.latency_ms_avg = round(ms if h.latency_ms_avg is None else h.latency_ms_avg * 0.8 + ms * 0.2, 1)
         return data

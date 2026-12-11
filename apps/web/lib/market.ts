@@ -4,19 +4,21 @@
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { API_URL } from "./api";
 
-export type FeedStatus = "live" | "delayed" | "stale" | "awaiting_feed" | "offline" | "illustrative" | "connecting";
+export type FeedStatus = "live" | "delayed" | "daily_reference" | "stale" | "market_closed" | "awaiting_feed" | "offline" | "illustrative" | "connecting";
 
-export interface MarketInfo { state: string; next_change: number | null; tz: string; hours: string; holiday: string | null; holidays_verified: boolean }
+export interface MarketInfo { state: string; next_change: number | null; tz: string; hours: string; holiday: string | null; holidays_verified: boolean; mode?: string }
 export interface QuoteItem {
   id: string; name: string; short: string; group: string; kind: string; currency: string; decimals: number; exchange: string;
   price: number | null; change: number | null; change_pct: number | null; prev_close: number | null;
   open: number | null; high: number | null; low: number | null; volume: number | null;
   as_of: number | null; fetched_at: number | null; status: FeedStatus; source: string | null; source_url: string | null;
   change_basis: string | null; note: string | null; market: MarketInfo; age_seconds: number | null;
+  /* every price names its provider, exchange, last update, status and instrument */
+  provider: string | null; venue: string | null; exchange_name: string; instrument_id: string; last_update: number | null;
 }
 export interface BarRow { t: number; o: number; h: number; l: number; c: number; v: number }
 export interface BarsResponse {
-  id: string; tf: string; status: FeedStatus; source: string | null; source_url: string | null; as_of: number | null;
+  id: string; tf: string; status: FeedStatus; source: string | null; source_url: string | null; as_of: number | null; provider: string | null; venue: string | null;
   bars: BarRow[]; note: string | null; indicators: Record<string, Record<string, (number | null)[]>>; name: string; short: string; decimals: number;
   market: MarketInfo & { name: string; local_time: string };
 }
@@ -27,7 +29,9 @@ export interface NewsResponse { status: "ok" | "offline"; items: NewsItem[]; fee
 export interface CalendarEvent { id: string; title: string; country: string; time: number; importance: "low" | "medium" | "high"; actual: string | null; forecast: string | null; previous: string | null; unit: string | null; provider: string }
 export interface CalendarResponse { status: FeedStatus; events: CalendarEvent[]; source: string | null; as_of: number | null; note: string | null }
 export interface SessionRow { id: string; name: string; tz: string; region: string; mode: string; local_time: string; hours: string; notes: string | null; holidays_verified: boolean; holidays_source: string | null; holiday: string | null; state: string; next_change: number | null }
-export interface CatalogItem { id: string; name: string; short: string; group: string; kind: string; exchange: string; currency: string; decimals: number; feed: boolean; sources: string[]; status: FeedStatus }
+export interface CatalogItem { id: string; name: string; short: string; group: string; kind: string; exchange: string; exchange_name: string; currency: string; decimals: number; feed: boolean; sources: string[]; providers: string[]; status: FeedStatus; venues: string[]; timeframes: string[] }
+/** A live 1-minute candle built by the gateway from one exchange's trades. */
+export interface LiveBar extends BarRow { id: string; tf: "1m"; provider: string; venue: string }
 
 /* ------------------------------------------------------------------ connection state */
 export type Conn = "connecting" | "online" | "waking" | "offline";
@@ -66,6 +70,22 @@ const refCount = new Map<string, number>();
 let lastUpdate = 0;
 
 function emit(id: string) { idListeners.get(id)?.forEach((l) => l()); }
+
+/* live 1-minute candles (from the stream), one listener set per id */
+const barListeners = new Map<string, Set<(b: LiveBar) => void>>();
+function putBars(items: LiveBar[]) { for (const b of items) barListeners.get(b.id)?.forEach((l) => l(b)); }
+/** Call ``fn`` for every live 1-minute candle of ``id`` (the component must also be subscribed to the id). */
+export function useLiveBars(id: string | null, fn: (b: LiveBar) => void) {
+  const ref = useRef(fn);
+  useEffect(() => { ref.current = fn; }, [fn]);
+  useEffect(() => {
+    if (!id) return;
+    const l = (b: LiveBar) => ref.current(b);
+    let s = barListeners.get(id); if (!s) { s = new Set(); barListeners.set(id, s); }
+    s.add(l);
+    return () => { s!.delete(l); };
+  }, [id]);
+}
 export function putQuotes(items: QuoteItem[]) {
   lastUpdate = Date.now();
   for (const it of items) { quotes.set(it.id, it); emit(it.id); }
@@ -109,6 +129,7 @@ function connect() {
     try {
       const m = JSON.parse(e.data as string);
       if ((m.type === "quotes" || m.type === "snapshot") && Array.isArray(m.items)) putQuotes(m.items);
+      else if (m.type === "bars" && Array.isArray(m.items)) putBars(m.items);
     } catch { /* ignore */ }
   };
   ws.onclose = () => {
@@ -202,6 +223,16 @@ export function ago(ts: number | null | undefined) {
   if (s < 86400) return `${Math.round(s / 3600)}h ago`;
   return `${Math.round(s / 86400)}d ago`;
 }
+/** One-line provenance for a price: provider · exchange · updated · status · id. */
+export function provenance(q: Pick<QuoteItem, "source" | "exchange_name" | "last_update" | "status" | "instrument_id"> | undefined, tz?: string) {
+  if (!q) return "";
+  return [`Provider: ${q.source ?? "none"}`, `Exchange: ${q.exchange_name}`, `Updated: ${q.last_update ? fmtTime(q.last_update, tz, true) : "—"}`,
+    `Status: ${STATUS_LABEL[q.status] ?? q.status}`, `ID: ${q.instrument_id}`].join(" · ");
+}
+export const STATUS_LABEL: Record<string, string> = {
+  live: "LIVE", delayed: "DELAYED", daily_reference: "DAILY REFERENCE", stale: "STALE", market_closed: "MARKET CLOSED",
+  awaiting_feed: "AWAITING FEED", offline: "OFFLINE", illustrative: "ILLUSTRATIVE", connecting: "CONNECTING",
+};
 export const STATE_LABEL: Record<string, string> = {
   open: "Open", closed: "Closed", pre_open: "Pre-open", pre_market: "Pre-market", break: "Lunch break", holiday: "Holiday", weekend: "Weekend",
 };

@@ -12,24 +12,31 @@ from typing import Any
 
 from . import sessions
 from .cache import Cache, make_cache
-from .catalog import CRYPTO_SCANNER, Instrument, catalog, crypto_scanner_instrument
+from .catalog import (
+    CRYPTO_SCANNER,
+    Instrument,
+    catalog,
+    crypto_scanner_instrument,
+    venue_instrument,
+)
 from .indicators import compute
 from .models import Bar, Quote, Status
+from .policy import Policy, permission
 from .providers.base import TF_SECONDS, Provider
 from .providers.crypto import Coinbase, Kraken
 from .providers.fx import Frankfurter
-from .providers.keyed import EODHD, AngelOne, Finnhub, TwelveData
+from .providers.keyed import EODHD, AngelOne, Finnhub, TrueData, TwelveData
 from .providers.news import CalendarSource, FinnhubNews, RssNews
 from .universes import NAMES, universe
 
-DEFAULT_ORDER = "angelone,eodhd,twelvedata,finnhub,coinbase,kraken,frankfurter"
-BAR_TTL = {"1m": 15, "3m": 30, "5m": 45, "15m": 90, "30m": 120, "1h": 300, "1d": 900, "1w": 3600}
+DEFAULT_ORDER = "truedata,eodhd,twelvedata,finnhub,coinbase,kraken,frankfurter,angelone"
+BAR_TTL = {"1m": 15, "3m": 30, "5m": 45, "15m": 90, "30m": 120, "1h": 300, "4h": 600, "1d": 900, "1w": 3600}
 LAST_GOOD_TTL = 7 * 86400
-AWAITING_NOTE = "No licensed feed is configured for this instrument yet."
+AWAITING_NOTE = "No permitted feed is configured for this instrument yet."
 
 
 def default_providers() -> list[Provider]:
-    all_p: dict[str, Provider] = {p.name: p for p in (AngelOne(), EODHD(), TwelveData(), Finnhub(), Coinbase(), Kraken(), Frankfurter())}
+    all_p: dict[str, Provider] = {p.name: p for p in (TrueData(), AngelOne(), EODHD(), TwelveData(), Finnhub(), Coinbase(), Kraken(), Frankfurter())}
     order = [s.strip() for s in os.environ.get("MARKET_PROVIDER_ORDER", DEFAULT_ORDER).split(",") if s.strip()]
     return [all_p[n] for n in order if n in all_p] + [p for n, p in all_p.items() if n not in order]
 
@@ -44,6 +51,7 @@ class Gateway:
         self.fh_news = finnhub_news or FinnhubNews()
         self.calendar_src = calendar or CalendarSource()
         self.clock = clock
+        self.policy = Policy(self.cache)
         self._locks: dict[str, asyncio.Lock] = {}
 
     # ------------------------------------------------------------------ helpers
@@ -53,11 +61,22 @@ class Gateway:
         return self._locks[key]
 
     def chain(self, ins: Instrument) -> list[Provider]:
-        return [p for p in self.providers if p.configured() and p.supports(ins)]
+        """Providers allowed to serve this instrument to PUBLIC visitors, in priority order."""
+        return [p for p in self.providers if p.configured() and p.supports(ins) and self.policy.public_ok(p.name)]
+
+    def provider(self, name: str) -> Provider | None:
+        return next((p for p in self.providers if p.name == name), None)
 
     def resolve(self, ids: Iterable[str]) -> list[Instrument]:
         out = []
         for i in ids:
+            if "@" in i:
+                base_id, venue = i.upper().split("@", 1)
+                base = self.cat.get(base_id)
+                pinned = venue_instrument(base, venue) if base else None
+                if pinned is not None:
+                    out.append(pinned)
+                continue
             ins = self.cat.get(i.upper())
             if ins is None and i.upper().endswith("USD") and i.upper()[:-3] in CRYPTO_SCANNER:
                 ins = crypto_scanner_instrument(i.upper()[:-3])
@@ -66,18 +85,33 @@ class Gateway:
         return out
 
     def _label(self, ins: Instrument, q: Quote, provider: Provider | None, market: dict[str, Any]) -> Quote:
-        """Freshness: a value older than the provider's budget while its market is open is reported stale."""
-        if q.status in (Status.AWAITING_FEED, Status.OFFLINE) or q.as_of is None:
+        """Status rules, in order:
+        * no value -> AWAITING_FEED / OFFLINE stay as they are;
+        * a daily reference fix stays DAILY_REFERENCE (stale only when the fix itself is overdue);
+        * market not open (closed, holiday, weekend, pre-open, break) -> MARKET_CLOSED, value is the last one printed;
+        * market open but value older than the provider's freshness budget -> STALE."""
+        if q.status in (Status.AWAITING_FEED, Status.OFFLINE) or q.as_of is None or q.price is None:
             return q
         budget = provider.freshness if provider else 900.0
-        if market.get("state") == "open" and self.clock() - q.as_of > budget:
+        age = self.clock() - q.as_of
+        if q.status == Status.DAILY_REFERENCE:
+            if age > budget:
+                q.status = Status.STALE
+            return q
+        if market.get("state") not in (None, "open") and market.get("mode") != "24x7":
+            if q.status in (Status.LIVE, Status.DELAYED):
+                q.status = Status.MARKET_CLOSED
+            return q
+        if age > budget:
             q.status = Status.STALE
         return q
 
     def _decorate(self, ins: Instrument, q: Quote, market: dict[str, Any]) -> dict[str, Any]:
         d = q.to_dict()
-        d.update(name=ins.name, short=ins.short, group=ins.group, kind=ins.kind, currency=ins.currency, decimals=ins.decimals,
-                 exchange=ins.exchange, market={k: market.get(k) for k in ("state", "next_change", "tz", "hours", "holiday", "holidays_verified")},
+        ex = sessions.EXCHANGES.get(ins.exchange)
+        d.update(instrument_id=ins.id, exchange_name=q.venue or (ex.name if ex else ins.exchange), last_update=q.as_of,
+                 name=ins.name, short=ins.short, group=ins.group, kind=ins.kind, currency=ins.currency, decimals=ins.decimals,
+                 exchange=ins.exchange, market={k: market.get(k) for k in ("state", "next_change", "tz", "hours", "holiday", "holidays_verified", "mode")},
                  age_seconds=(round(self.clock() - q.as_of, 1) if q.as_of else None))
         return d
 
@@ -92,9 +126,9 @@ class Gateway:
         by_name = {p.name: p for p in self.providers}
         for ins in instruments:
             hit = self.cache.get(f"q:{ins.id}")
-            if hit:
-                q = Quote.from_dict(hit)
-                result[ins.id] = (q, next((p for p in self.providers if p.label == q.source), None))
+            src = next((p for p in self.providers if hit and p.label == hit.get("source")), None)
+            if hit and src is not None and src in self.chain(ins):
+                result[ins.id] = (Quote.from_dict(hit), src)
             else:
                 pending.append(ins)
         # walk provider chains: each provider gets one batched call for everything still unresolved that it supports
@@ -125,6 +159,8 @@ class Gateway:
             if ins.id in result:
                 continue
             last = self.cache.get(f"last:{ins.id}")
+            if last and not any(p.label == last.get("source") for p in chains[ins.id]):
+                last = None   # never show a value from a provider that is no longer permitted / enabled
             if last:
                 q = Quote.from_dict(last)
                 q.note = "Source unreachable; showing the last value received."
@@ -175,7 +211,7 @@ class Gateway:
                           "decimals": ins.decimals, "market": sessions.status(ins.exchange)}
 
     async def _fetch_bars(self, ins: Instrument, tf: str, limit: int) -> dict[str, Any]:
-        base = {"id": ins.id, "tf": tf, "bars": [], "as_of": None, "source": None, "source_url": None}
+        base = {"id": ins.id, "tf": tf, "bars": [], "as_of": None, "source": None, "source_url": None, "provider": None, "venue": None}
         chain = self.chain(ins)
         if not chain:
             return base | {"status": Status.AWAITING_FEED.value, "note": AWAITING_NOTE}
@@ -189,7 +225,7 @@ class Gateway:
             bars = await p.bars(ins, tf, limit)
             if bars:
                 return base | {"status": p.data_status.value, "source": p.label, "source_url": p.url, "as_of": self.clock(),
-                               "bars": [asdict(b) for b in bars], "note": None}
+                               "provider": p.name, "venue": p.venue or None, "bars": [asdict(b) for b in bars], "note": None}
         return base | {"status": Status.OFFLINE.value, "note": "Feed configured but currently unreachable.",
                        "source": capable[0].label, "source_url": capable[0].url}
 
@@ -312,8 +348,23 @@ class Gateway:
                 "source": payload["source"], "as_of": payload["as_of"], "note": None if payload["events"] else "Calendar provider unreachable."}
 
     # ------------------------------------------------------------------ health
+    def provider_rows(self) -> list[dict[str, Any]]:
+        from .policy import DEFAULTS
+
+        rows = []
+        for p in self.providers:
+            perm = permission(p.name)
+            d = p.describe()
+            meta = DEFAULTS.get(p.name, {})
+            d.update(permission=perm.to_dict(), enabled=self.policy.enabled(p.name), public=bool(p.configured() and self.policy.public_ok(p.name)),
+                     requires_key=bool(meta.get("requires_key")), auth=("not_required" if not meta.get("requires_key") else
+                                                                        ("configured" if p.configured() else "missing")),
+                     plan=meta.get("plan"), coverage=meta.get("coverage") or [], can_enable=perm.satisfied)
+            rows.append(d)
+        return rows
+
     def health(self) -> dict[str, Any]:
-        return {"cache": self.cache.backend, "providers": [p.describe() for p in self.providers],
+        return {"cache": self.cache.backend, "providers": self.provider_rows(),
                 "news": {"rss": self.rss.client.health.__dict__, "finnhub_configured": self.fh_news.configured()},
                 "calendar": {"configured": self.calendar_src.configured()}}
 

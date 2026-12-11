@@ -17,7 +17,7 @@ export default function Page() {
   return (
     <PageShell>
       <PageHero eyebrow="Derivatives · NFO" title="Futures & options, with the risk in plain sight." sub="Index and stock derivatives on NSE's F&O segment. Option chains, open interest and Greeks appear once a licensed F&O feed is connected — until then, no numbers are shown." />
-      <MarketBoard chart={{ defaultId: "NIFTY50", title: "NIFTY 50 chart", sub: "Index derivatives reference the NIFTY 50 and NIFTY Bank indices. The chart fills once a licensed NSE feed is connected." }} sessions={{ regions: ["india"], title: "NFO and cash-market sessions" }} news={{ initial: "stocks", limit: 6 }}>
+      <MarketBoard chart={{ defaultId: "NIFTY50", title: "NIFTY 50 chart", sub: "Index derivatives reference the NIFTY 50 and NIFTY Bank indices. The chart fills once a permitted NSE feed is connected." }} overview={{ only: ["fno"], title: "NFO futures & options" }} sessions={{ regions: ["india"], title: "NFO and cash-market sessions" }} news={{ initial: "stocks", limit: 6 }}>
         <Block eyebrow="Option chain" title="Option chain & open interest">
           <AwaitingFeed title="Awaiting licensed F&O feed">Strike-wise open interest, implied volatility and Greeks need a licensed NSE F&O data feed. TradingWave does not estimate or simulate them.</AwaitingFeed>
         </Block>

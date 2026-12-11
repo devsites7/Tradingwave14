@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import json
+import os
 import time
 from typing import Any
 
@@ -18,12 +19,14 @@ from fastapi import (
 )
 
 from . import sessions
-from .catalog import OVERVIEW, TICKER_IDS, catalog
+from .catalog import OVERVIEW, TICKER_IDS, VENUES, catalog
 from .providers.base import TF_SECONDS
 from .service import get_gateway
 from .stream import MAX_IDS, Client, get_hub
 
 router = APIRouter(tags=["market_gateway"])
+MAX_CLIENTS = int(os.environ.get("MARKET_STREAM_MAX_CLIENTS", "2000"))
+MAX_PER_IP = int(os.environ.get("MARKET_STREAM_MAX_PER_IP", "8"))
 PRESETS = {"ticker": TICKER_IDS, "overview": [i for ids in OVERVIEW.values() for i in ids]}
 
 
@@ -49,11 +52,17 @@ def _ids(ids: str | None, preset: str | None) -> list[str]:
 @router.get("/market/catalog")
 def market_catalog() -> dict[str, Any]:
     gw = get_gateway()
-    return {"instruments": [{"id": i.id, "name": i.name, "short": i.short, "group": i.group, "kind": i.kind, "exchange": i.exchange,
-                             "currency": i.currency, "decimals": i.decimals, "feed": bool(gw.chain(i)),
-                             "status": gw.chain(i)[0].data_status.value if gw.chain(i) else "awaiting_feed",
-                             "sources": [p.label for p in gw.chain(i)]} for i in catalog().values()],
-            "overview": OVERVIEW, "ticker": TICKER_IDS}
+    out = []
+    for i in catalog().values():
+        ch = gw.chain(i)
+        venues = [v for v, prov in VENUES.items() if prov in i.symbols]
+        out.append({"id": i.id, "name": i.name, "short": i.short, "group": i.group, "kind": i.kind, "exchange": i.exchange,
+                    "exchange_name": sessions.EXCHANGES[i.exchange].name if i.exchange in sessions.EXCHANGES else i.exchange,
+                    "currency": i.currency, "decimals": i.decimals, "feed": bool(ch),
+                    "status": ch[0].data_status.value if ch else "awaiting_feed", "sources": [p.label for p in ch],
+                    "providers": [p.name for p in ch], "venues": venues,
+                    "timeframes": [tf for tf in TF_SECONDS if any(p.supports_tf(tf) for p in ch)]})
+    return {"instruments": out, "overview": OVERVIEW, "ticker": TICKER_IDS, "timeframes": list(TF_SECONDS)}
 
 
 @router.get("/market/snapshot")
@@ -114,11 +123,22 @@ def market_health() -> dict[str, Any]:
 @router.websocket("/market/stream")
 async def stream(ws: WebSocket) -> None:
     """Protocol: client sends {"op":"subscribe","ids":[...]} / {"op":"unsubscribe","ids":[...]};
-    server sends {"type":"hello"}, {"type":"snapshot","items":[...]}, {"type":"quotes","items":[...]}, {"type":"ping"}."""
-    await ws.accept()
+    server sends {"type":"hello"}, {"type":"snapshot","items":[...]}, {"type":"quotes","items":[...]},
+    {"type":"bars","items":[{id, tf:"1m", t,o,h,l,c,v, provider, venue}]} (live 1-minute candles built from trades)
+    and {"type":"ping"} (heartbeat every 20 s of silence)."""
     gw = get_gateway()
     hub = get_hub(gw)
-    client = Client()
+    ip = ws.client.host if ws.client else None
+    origin = ws.headers.get("origin")
+    allowed = [o.strip() for o in os.environ.get("MARKET_STREAM_ALLOWED_ORIGINS", "").split(",") if o.strip()]
+    if allowed and origin not in allowed:
+        await ws.close(code=1008, reason="origin not allowed")
+        return
+    if len(hub.clients) >= MAX_CLIENTS or hub.clients_from(ip) >= MAX_PER_IP:
+        await ws.close(code=1013, reason="too many connections; retry later")
+        return
+    await ws.accept()
+    client = Client(ip)
     hub.add(client)
     await ws.send_json({"type": "hello", "server_time": time.time(), "max_ids": MAX_IDS})
 
@@ -144,6 +164,15 @@ async def stream(ws: WebSocket) -> None:
                 client.ids = set(list(client.ids)[:MAX_IDS])
                 snap = await gw.snapshot(sorted(client.ids & set(ids)))
                 client.offer({"type": "snapshot", "items": snap["items"]})
+                recent = []
+                for i in ids:
+                    f = hub.primary_for(i) if "@" not in i else hub.feed(i.split("@", 1)[1].lower())
+                    base = i.split("@", 1)[0]
+                    if f is not None:
+                        recent += [{"id": i, "tf": "1m", "provider": f.provider, "venue": f.label, **b.__dict__}
+                                   for b in hub.candles.get(f"{base}@{f.provider.upper()}")[-3:]]
+                if recent:
+                    client.offer({"type": "bars", "items": recent})
             elif msg.get("op") == "unsubscribe":
                 client.ids -= set(ids)
     except (WebSocketDisconnect, RuntimeError):

@@ -1,18 +1,21 @@
 "use client";
 import { memo, useMemo } from "react";
-import { Bitcoin, Building2, Euro, Globe2, Landmark, MountainSnow } from "lucide-react";
+import { Bitcoin, Building2, Euro, Gem, Globe2, Landmark, MountainSnow } from "lucide-react";
 import { cn } from "@/lib/format";
-import { fmtChange, fmtPct, fmtPrice, STATE_LABEL, useMarketFetch, useMarketSubscription, useQuote, type CatalogItem } from "@/lib/market";
+import { fmtChange, fmtPct, fmtPrice, provenance, STATE_LABEL, useMarketFetch, useMarketSubscription, useQuote, type CatalogItem } from "@/lib/market";
 import { useSessions, SessionChip } from "./Sessions";
 import { Sparkline } from "./Sparkline";
 import { FlashNumber, StatusBadge } from "./Status";
 
 export const REGIONS: { key: string; title: string; sub: string; icon: typeof Globe2; ids: string[]; exchanges: string[] }[] = [
-  { key: "india", title: "India", sub: "NSE · BSE · NFO · MCX", icon: Landmark, ids: ["NIFTY50", "SENSEX", "BANKNIFTY", "MCXGOLD"], exchanges: ["NSE", "BSE", "NFO", "MCX"] },
+  { key: "india", title: "India", sub: "NSE · BSE · NFO · MCX", icon: Landmark, ids: ["NIFTY50", "SENSEX", "BANKNIFTY", "NIFTYFIN", "NIFTYIT", "NIFTYMIDCAP"], exchanges: ["NSE", "BSE", "NFO", "MCX"] },
+  { key: "commodity", title: "Commodities", sub: "MCX · global spot & futures", icon: Gem, ids: ["MCXGOLD", "MCXSILVER", "MCXCRUDE", "MCXNATURALGAS", "XAUUSD", "BRENT"], exchanges: ["MCX", "GLOBAL"] },
   { key: "us", title: "United States", sub: "NYSE · Nasdaq", icon: Building2, ids: ["NYA", "NDX", "SPX", "DJI"], exchanges: ["NYSE", "NASDAQ"] },
   { key: "europe", title: "Europe", sub: "LSE · Xetra · Euronext", icon: Euro, ids: ["FTSE", "DAX", "CAC", "STOXX600"], exchanges: ["LSE", "XETRA", "EURONEXT"] },
   { key: "asia", title: "Asia-Pacific", sub: "TSE · HKEX · SSE · KRX", icon: MountainSnow, ids: ["N225", "HSI", "SSEC", "KOSPI"], exchanges: ["TSE", "HKEX", "SSE", "KRX"] },
-  { key: "fx", title: "Forex", sub: "Spot majors · 24×5", icon: Globe2, ids: ["EURUSD", "GBPUSD", "USDJPY", "AUDUSD"], exchanges: ["FX"] },
+  { key: "fno", title: "India F&O", sub: "NFO futures & options", icon: Landmark, ids: ["NFO:NIFTY-FUT", "NFO:BANKNIFTY-FUT", "NFO:FINNIFTY-FUT", "NFO:NIFTY-OPT", "NFO:BANKNIFTY-OPT"], exchanges: ["NFO"] },
+  { key: "stocks", title: "Global stocks", sub: "US · Europe · Asia", icon: Building2, ids: ["NASDAQ:AAPL", "NASDAQ:MSFT", "NASDAQ:NVDA", "XETRA:SAP", "EURONEXT:ASML", "TSE:7203"], exchanges: ["NASDAQ", "XETRA", "TSE"] },
+  { key: "fx", title: "Forex", sub: "ECB daily reference rates", icon: Globe2, ids: ["EURUSD", "GBPUSD", "USDJPY", "AUDUSD", "USDINR"], exchanges: ["FX"] },
   { key: "crypto", title: "Crypto", sub: "Spot · 24×7", icon: Bitcoin, ids: ["BTCUSD", "ETHUSD", "SOLUSD", "XRPUSD"], exchanges: ["CRYPTO"] },
 ];
 
@@ -22,7 +25,7 @@ const Row = memo(function Row({ id, feed, daily, onPick }: { id: string; feed: b
   const up = (q?.change ?? 0) > 0, down = (q?.change ?? 0) < 0;
   return (
     <li>
-      <button onClick={() => onPick?.(id)} disabled={!onPick} className="group grid w-full grid-cols-[minmax(0,1fr)_auto] sm:grid-cols-[minmax(0,1fr)_auto_auto] items-center gap-3 rounded-lg px-2 py-2 text-left transition enabled:hover:bg-raised/70">
+      <button onClick={() => onPick?.(id)} disabled={!onPick} title={provenance(q)} className="group grid w-full grid-cols-[minmax(0,1fr)_auto] sm:grid-cols-[minmax(0,1fr)_auto_auto] items-center gap-3 rounded-lg px-2 py-2 text-left transition enabled:hover:bg-raised/70">
         <span className="min-w-0">
           <span className="block truncate text-sm font-medium">{q?.short ?? id}</span>
           <span className="flex items-center gap-1.5 text-[10px] text-subtle">{q ? <StatusBadge status={q.status} className="!px-1.5 !py-0 !text-[9px]" /> : null}{q?.market && has ? STATE_LABEL[q.market.state] ?? q.market.state : null}</span>
@@ -34,7 +37,7 @@ const Row = memo(function Row({ id, feed, daily, onPick }: { id: string; feed: b
               <FlashNumber value={q.price} text={fmtPrice(q.price, q.decimals)} className="block text-sm text-fg" />
               <span className={cn("num block text-[11px]", up && "text-up", down && "text-down", !up && !down && "text-muted")}>{fmtChange(q.change, q.decimals)} · {fmtPct(q.change_pct)}</span>
             </>
-          ) : <span className="text-[11px] text-subtle">{q?.status === "offline" ? "Offline" : "Awaiting feed"}</span>}
+          ) : <span className="text-[11px] text-subtle">{q?.status === "offline" ? "OFFLINE" : "AWAITING FEED"}</span>}
         </span>
       </button>
     </li>

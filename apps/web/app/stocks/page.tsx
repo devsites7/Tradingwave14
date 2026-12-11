@@ -10,7 +10,7 @@ export default function Page() {
   return (
     <PageShell>
       <PageHero eyebrow="Stocks · NSE & BSE" title="Indian equities, at institutional depth." sub="Scanners over the NIFTY 50 universe, index cards and sessions for NSE and BSE. Prices appear once a licensed exchange feed is connected; the constituent list below is reference data from NSE Indices." />
-      <MarketBoard overview={{ only: ["india"], title: "Indian indices" }} movers={{ tabs: ["nse-g", "nse-l", "bse-g", "bse-l", "act", "vol", "volat"], title: "NSE & BSE scanners" }} sessions={{ regions: ["india"], title: "NSE · BSE · NFO · MCX sessions" }} news={{ initial: "stocks", title: "Stocks & corporate news" }}>
+      <MarketBoard overview={{ only: ["india", "fno"], title: "Indian indices and F&O" }} movers={{ tabs: ["nse-g", "nse-l", "bse-g", "bse-l", "act", "vol", "volat"], title: "NSE & BSE scanners" }} sessions={{ regions: ["india"], title: "NSE · BSE · NFO · MCX sessions" }} news={{ initial: "stocks", title: "Stocks & corporate news" }}>
         <Block eyebrow="Reference data" title="NIFTY 50 constituents" sub={`${NIFTY50.length} companies across ${industries.length} industries. Source: ${NIFTY50_SOURCE.label}, as of ${NIFTY50_SOURCE.asOf}.`}>
           <div className="card-premium overflow-x-auto p-2">
             <table className="table-tw">

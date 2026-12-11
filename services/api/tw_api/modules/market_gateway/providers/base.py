@@ -9,7 +9,7 @@ from ..http import ProviderClient
 from ..models import Bar, Quote, Status
 
 # Gateway timeframes -> seconds
-TF_SECONDS = {"1m": 60, "3m": 180, "5m": 300, "15m": 900, "30m": 1800, "1h": 3600, "1d": 86400, "1w": 604800}
+TF_SECONDS = {"1m": 60, "3m": 180, "5m": 300, "15m": 900, "30m": 1800, "1h": 3600, "4h": 14400, "1d": 86400, "1w": 604800}
 
 
 def resample(bars: Sequence[Bar], seconds: int) -> list[Bar]:
@@ -45,6 +45,7 @@ class Provider:
     freshness = 900.0           # seconds a value may age before it is reported stale
     quote_ttl = 30.0            # cache seconds for snapshots
     terms_note = ""
+    venue = ""                  # where prices are printed (exchange / publisher); "" = the instrument's own exchange
 
     def __init__(self, client: ProviderClient | None = None) -> None:
         self.client = client or ProviderClient(self.name)
@@ -63,6 +64,8 @@ class Provider:
         return ins.symbols[self.name]
 
     def make_quote(self, ins: Instrument, **kw: Any) -> Quote:
+        kw.setdefault("provider", self.name)
+        kw.setdefault("venue", self.venue or None)
         q = Quote(id=ins.id, status=self.data_status, source=self.label, source_url=self.url, fetched_at=self.now(), **kw)
         if q.change is None and q.price is not None and q.prev_close:
             q.change = q.price - q.prev_close
@@ -84,4 +87,7 @@ class Provider:
         return {"name": self.name, "label": self.label, "url": self.url, "configured": self.configured(),
                 "data_status": self.data_status.value, "kinds": sorted(self.kinds), "state": h.state if self.configured() else "not_configured",
                 "last_success": h.last_success, "last_error": h.last_error, "failures": h.failures,
-                "backoff_until": h.backoff_until, "calls": h.calls, "terms": self.terms_note or None}
+                "backoff_until": h.backoff_until, "calls": h.calls, "terms": self.terms_note or None,
+                "errors_total": h.errors_total, "latency_ms_avg": h.latency_ms_avg, "rate_limit_hits": h.rate_limit_hits,
+                "rate_limited": bool(h.rate_limited_until and h.rate_limited_until > self.now()),
+                "rate_limited_until": h.rate_limited_until, "venue": self.venue or None}

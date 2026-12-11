@@ -10,7 +10,12 @@ import { useChartColors } from "@/components/charts/colors";
 import type { BarRow, BarsResponse } from "@/lib/market";
 
 export type Overlay = "volume" | "ema" | "sma" | "vwap" | "bb" | "supertrend" | "rsi" | "macd";
-export interface ChartHandle { zoom: (dir: 1 | -1) => void; reset: () => void; tick: (price: number, ts: number, tfSec: number) => void }
+export interface ChartHandle {
+  zoom: (dir: 1 | -1) => void; reset: () => void;
+  tick: (price: number, ts: number, tfSec: number) => void;
+  /** merge a live 1-minute candle (same exchange as the loaded bars) into the current bar */
+  bar: (b: { t: number; o: number; h: number; l: number; c: number; v: number }, tfSec: number) => void;
+}
 export interface Hover { t: number; o: number; h: number; l: number; c: number; v: number }
 
 export const SPEC: Record<Exclude<Overlay, "volume">, string> = {
@@ -35,11 +40,28 @@ export const PriceChart = forwardRef<ChartHandle, Props>(function PriceChart({ d
   const box = useRef<HTMLDivElement>(null);
   const chart = useRef<IChartApi | null>(null);
   const series = useRef<ISeriesApi<SeriesType>[]>([]);
-  const last = useRef<{ t: number; o: number; h: number; l: number; c: number; off: number; kind: "candle" | "line" } | null>(null);
+  const last = useRef<{ t: number; o: number; h: number; l: number; c: number; v: number; baseV: number; off: number; kind: "candle" | "line" } | null>(null);
+  // volume of live minutes that started after the loaded data was fetched (earlier minutes are already in the REST bar)
+  const minutes = useRef<{ cutoff: number; vol: Map<number, number> }>({ cutoff: 0, vol: new Map() });
+  const volSeries = useRef<ISeriesApi<"Histogram"> | null>(null);
   const drawnKey = useRef<string>("");
   const c = useChartColors();
 
-  useImperativeHandle(ref, () => ({
+  const colors = useRef(c);
+  useEffect(() => { colors.current = c; }, [c]);
+
+  useImperativeHandle(ref, () => {
+    const draw = () => {
+      const b = last.current, main = series.current[0];
+      if (!b || !main) return;
+      const time = (b.t + b.off) as UTCTimestamp;
+      try {
+        if (b.kind === "line") (main as ISeriesApi<"Area">).update({ time, value: b.c });
+        else (main as ISeriesApi<"Candlestick">).update({ time, open: b.o, high: b.h, low: b.l, close: b.c });
+        volSeries.current?.update({ time, value: b.v, color: b.c >= b.o ? colors.current.accentSoft : colors.current.downSoft });
+      } catch { /* out-of-order update */ }
+    };
+    return {
     zoom: (dir) => {
       const ts = chart.current?.timeScale(); if (!ts) return;
       const cur = ts.options().barSpacing;
@@ -52,15 +74,27 @@ export const PriceChart = forwardRef<ChartHandle, Props>(function PriceChart({ d
       const bucket = ts - (ts % tfSec);
       if (bucket < lb.t) return;
       if (bucket === lb.t) { lb.h = Math.max(lb.h, price); lb.l = Math.min(lb.l, price); lb.c = price; }
-      else { last.current = { ...lb, t: bucket, o: price, h: price, l: price, c: price }; }
-      const b = last.current!;
-      const time = (b.t + b.off) as UTCTimestamp;
-      try {
-        if (b.kind === "line") (main as ISeriesApi<"Area">).update({ time, value: b.c });
-        else (main as ISeriesApi<"Candlestick">).update({ time, open: b.o, high: b.h, low: b.l, close: b.c });
-      } catch { /* out-of-order tick */ }
+      else { last.current = { ...lb, t: bucket, o: price, h: price, l: price, c: price, v: 0, baseV: 0 }; }
+      draw();
     },
-  }), []);
+    bar: (m, tfSec) => {
+      const lb = last.current;
+      if (!lb || !series.current[0] || tfSec >= 86400) return;
+      const bucket = m.t - (m.t % tfSec);
+      if (bucket < lb.t) return;
+      if (bucket > lb.t) last.current = { ...lb, t: bucket, o: m.o, h: m.h, l: m.l, c: m.c, v: 0, baseV: 0 };
+      const b = last.current!;
+      b.h = Math.max(b.h, m.h); b.l = Math.min(b.l, m.l); b.c = m.c;
+      if (m.t >= minutes.current.cutoff) {
+        minutes.current.vol.set(m.t, m.v);
+        let add = 0;
+        minutes.current.vol.forEach((v, t) => { if (t >= b.t && t < b.t + tfSec) add += v; });
+        b.v = b.baseV + add;
+      }
+      draw();
+    },
+  };
+  }, []);
 
   // create once per theme
   useEffect(() => {
@@ -102,7 +136,10 @@ export const PriceChart = forwardRef<ChartHandle, Props>(function PriceChart({ d
     };
     const flat = bars.every((b: BarRow) => b.o === b.c && b.h === b.l);
     const lb = bars[bars.length - 1];
-    last.current = { t: lb.t, o: lb.o, h: lb.h, l: lb.l, c: lb.c, off, kind: mode === "line" || flat ? "line" : "candle" };
+    last.current = { t: lb.t, o: lb.o, h: lb.h, l: lb.l, c: lb.c, v: lb.v, baseV: lb.v, off, kind: mode === "line" || flat ? "line" : "candle" };
+    const asOf = data.as_of ?? lb.t;
+    minutes.current = { cutoff: asOf - (asOf % 60) + 60, vol: new Map() };
+    volSeries.current = null;
     if (mode === "line" || flat) {
       const s = ch.addSeries(AreaSeries, { lineColor: c.accent, topColor: c.accentSoft, bottomColor: "rgba(0,0,0,0)", lineWidth: 2, priceLineColor: c.accent });
       s.setData(bars.map((b) => ({ time: T(b.t), value: b.c })));
@@ -117,6 +154,7 @@ export const PriceChart = forwardRef<ChartHandle, Props>(function PriceChart({ d
       ch.priceScale("vol").applyOptions({ scaleMargins: { top: 0.82, bottom: 0 } });
       v.setData(bars.map((b) => ({ time: T(b.t), value: b.v, color: b.c >= b.o ? c.accentSoft : c.downSoft })));
       series.current.push(v);
+      volSeries.current = v;
     }
     if (overlays.has("ema")) line(ind[SPEC.ema]?.value, "#f5b84b", 0, 2);
     if (overlays.has("sma")) line(ind[SPEC.sma]?.value, c.accent2, 0, 2);

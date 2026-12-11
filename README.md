@@ -140,32 +140,42 @@ scanners, news, the economic calendar, insights, platform introduction and CTA. 
 `/platform/{strategy-builder,ai-strategy,backtesting,paper-trading,brokers,risk-management}`; market pages are
 `/markets`, `/stocks`, `/derivatives`, `/commodities`, `/global-markets`, `/crypto`, `/forex`, `/news`, `/calendar`.
 
-**No fabricated data.** The browser only talks to the TradingWave API. Every value carries a status — `live`, `delayed`,
-`stale`, `awaiting_feed` or `offline` — plus its source and time. When no licensed source answers, the value is `null`
-and the UI shows an "Awaiting licensed feed" state. The only illustrative visuals (hero candlesticks, the platform-page
-mock-up) are labelled *Illustrative*.
+**No fabricated data.** The browser only talks to the TradingWave API. Every price carries its **provider**, **exchange**,
+**last update time**, **instrument id** and one status: `LIVE`, `DELAYED`, `DAILY REFERENCE`, `STALE`, `MARKET CLOSED`,
+`AWAITING FEED` or `OFFLINE`. When no permitted source answers, the value is `null` and the UI shows **AWAITING FEED**.
+The only illustrative visuals (hero candlesticks, the platform-page mock-up) are labelled *Illustrative*.
 
-| Data | Source (no key) | Status | Licensed upgrade (env) |
+### Version 14: zero-cost provider strategy
+
+No paid subscription is active. Full design: [docs/11-market-data-v14.md](docs/11-market-data-v14.md).
+
+| Data | Source (no key) | Status | How a licensed feed is added |
 |---|---|---|---|
-| Crypto BTC/ETH/SOL/XRP + crypto movers | Coinbase Exchange public API + WebSocket, Kraken fallback | Live | — |
-| FX EUR/USD, GBP/USD, USD/JPY, AUD/USD, USD/INR | ECB reference rates via Frankfurter (daily) | Delayed | `EODHD_API_KEY`, `TWELVEDATA_API_KEY` |
-| NIFTY 50, BANK NIFTY, SENSEX, NIFTY IT/FIN, global indices | — | Awaiting feed | `EODHD_API_KEY`, `TWELVEDATA_API_KEY`, `FINNHUB_API_KEY`, Angel One (`ANGELONE_*` + display permission) |
-| MCX gold, silver, crude | — | Awaiting feed | Angel One SmartAPI (with display permission) |
-| NSE/BSE movers (NIFTY 50 universe) | — | Awaiting feed | EODHD / Twelve Data / Angel One |
-| News | Federal Reserve, ECB, SEC official RSS (headline + link only) | Delayed | `FINNHUB_API_KEY` |
-| Economic calendar | — | Awaiting feed | `FINNHUB_API_KEY` (plan with calendar) or `FMP_API_KEY` |
-| Exchange sessions | Published hours; holidays for NSE/BSE/NFO 2026 and NYSE/Nasdaq 2026–27 | — | add years in `market_gateway/sessions.py` |
+| Crypto BTC/ETH/SOL/XRP (+ crypto movers) | Coinbase Exchange WebSocket + REST (primary), Kraken WebSocket v2 + REST (fallback). `BTCUSD@COINBASE` / `BTCUSD@KRAKEN` pin one exchange | LIVE | — |
+| FX EUR/USD, GBP/USD, USD/JPY, AUD/USD, USD/INR (+ CHF, CAD, NZD, EUR/GBP, EUR/JPY, EUR/INR, GBP/INR) | ECB reference rates via Frankfurter (daily, 1D/1W charts) | DAILY REFERENCE | licensed FX adapter (Twelve Data / EODHD slots exist) + documented permission |
+| NIFTY 50, BANK NIFTY, FINNIFTY, SENSEX, NIFTY IT, NIFTY MIDCAP, NSE/BSE shares, NFO futures & options, MCX gold/silver/crude/natural gas/base metals | — | AWAITING FEED | TrueData (after written API + display permission) or another licensed vendor |
+| US / European / Asian stocks, global indices, global commodities | — | AWAITING FEED | EODHD / Twelve Data / Finnhub commercial plan + documented permission |
+| News | Federal Reserve, ECB, SEC official RSS (headline + link only) | DELAYED | `FINNHUB_API_KEY` (commercial) |
+| Economic calendar | — | AWAITING FEED | `FINNHUB_API_KEY` / `FMP_API_KEY` (commercial) |
+
+**Public-display permission is enforced in code** (`market_gateway/policy.py`): a keyed vendor serves visitors only when
+`MARKET_PROVIDER_PERMISSIONS` records its commercial-use *and* public-display permission with a reference; a key alone
+does nothing. Angel One SmartAPI is `private_only` (broker/customer integration) and can never feed public visitors.
+Admins see and switch providers at **/admin/market** (MFA + reason + audit log); enabling an unpermitted provider is refused.
+
+Chart timeframes: 1m, 3m, 5m, 15m, 30m, 1H, 4H, Daily (and Weekly). Live charts update their last candle from the
+gateway's 1-minute candles, built from real trades of the same exchange as the loaded history.
 
 API: `GET /api/v1/market/{snapshot,bars,movers,sessions,catalog,health}`, `GET /api/v1/news`, `GET /api/v1/calendar`,
-`WS /api/v1/market/stream`. One upstream Coinbase socket and one polling loop feed every visitor (fan-out with bounded
-queues); snapshots are single-flight cached in Redis when `REDIS_URL` is set (memory otherwise); providers back off
-exponentially on errors and 429s and fall back down `MARKET_PROVIDER_ORDER`. All variables are listed in
-[`.env.example`](.env.example). Display rights for keyed vendors depend on your plan; enable a vendor for public display
-only when it permits that.
+`WS /api/v1/market/stream`, admin `GET/PUT /api/v1/admin/market/providers[/{name}]`. One upstream socket per exchange
+and one polling loop feed every visitor (fan-out with bounded queues, per-IP and total connection caps, optional Origin
+allowlist); heartbeats are watched and silent sockets reconnected with jittered exponential backoff; snapshots are
+single-flight cached in Redis when `REDIS_URL` is set (memory otherwise); 429s are honoured. Live check against the real
+exchanges: `python services/api/scripts/market_smoke.py`. All variables are in [`.env.example`](.env.example).
 
 ## Live demo (GitHub Pages)
 
-The web front end is published at **https://devcog25777.github.io/tradingwave13/**. It is a static build that talks to the
+The web front end is published at **https://devsites7.github.io/Tradingwave14/**. It is a static build that talks to the
 API set through the repository variable `NEXT_PUBLIC_API_URL` (default `https://tradingwave-api.onrender.com/api/v1`).
 The free API host sleeps when idle: the portal shows "Connecting…" while it wakes, then an offline state if it cannot be
 reached — never fake data. The API on Render must be redeployed from this repository for the `/market/*` endpoints to exist.

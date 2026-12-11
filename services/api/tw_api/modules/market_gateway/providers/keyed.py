@@ -263,3 +263,32 @@ class AngelOne(Provider):
             if out:
                 self.client._ok()
         return out
+
+
+# ------------------------------------------------------------------------------------------------ TrueData (placeholder)
+class TrueData(Provider):
+    """Adapter slot for TrueData (NSE / NFO / BSE / MCX).
+
+    TrueData's free Workspace is a desktop product for manual, delayed-data demonstrations; it does not include API
+    access. This adapter therefore returns nothing until (a) TrueData grants written API access and public-display
+    permission, (b) that permission is documented in ``MARKET_PROVIDER_PERMISSIONS`` and (c) the vendor's documented
+    API is implemented here. Until then Indian instruments stay ``awaiting_feed`` with null prices.
+    """
+
+    name = "truedata"
+    label = "TrueData"
+    url = "https://www.truedata.in"
+    kinds = frozenset({"index", "equity", "future", "option", "commodity"})
+    freshness = 300.0
+    quote_ttl = 15.0
+    terms_note = "Not integrated: requires written API and public-display permission from TrueData."
+
+    def __init__(self, client: ProviderClient | None = None) -> None:
+        super().__init__(client or ProviderClient("truedata", min_interval=0.2))
+        self.data_status = _status("TRUEDATA_REALTIME")
+
+    def configured(self) -> bool:
+        return bool(_env("TRUEDATA_API_USER") and _env("TRUEDATA_API_PASSWORD"))
+
+    async def quotes(self, instruments: Sequence[Instrument]) -> dict[str, Quote]:
+        return {}   # intentionally empty until the licensed API integration exists

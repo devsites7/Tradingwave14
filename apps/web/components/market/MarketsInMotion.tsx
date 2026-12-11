@@ -6,7 +6,7 @@ import {
 } from "lucide-react";
 import { cn } from "@/lib/format";
 import {
-  fmtChange, fmtPct, fmtPrice, fmtVolume, STATE_LABEL, useMarketFetch, useMarketSubscription, useQuote,
+  fmtChange, fmtPct, fmtPrice, fmtVolume, provenance, STATE_LABEL, useLiveBars, useMarketFetch, useMarketSubscription, useQuote,
   type BarsResponse, type CatalogItem,
 } from "@/lib/market";
 import { AwaitingFeed, ConnectionNotice, FlashNumber, Skeleton, SourceLine, StatusBadge } from "./Status";
@@ -15,9 +15,10 @@ import { SPEC } from "./PriceChart";
 
 const PriceChart = dynamic(() => import("./PriceChart").then((m) => m.PriceChart), { ssr: false, loading: () => <Skeleton className="h-full w-full" /> });
 
-const TFS = [["1m", "1m"], ["3m", "3m"], ["5m", "5m"], ["15m", "15m"], ["30m", "30m"], ["1h", "1H"], ["1d", "D"], ["1w", "W"]] as const;
-const TF_SEC: Record<string, number> = { "1m": 60, "3m": 180, "5m": 300, "15m": 900, "30m": 1800, "1h": 3600, "1d": 86400, "1w": 604800 };
-const REFRESH: Record<string, number> = { "1m": 20000, "3m": 30000, "5m": 45000, "15m": 60000, "30m": 90000, "1h": 120000, "1d": 600000, "1w": 1800000 };
+const TFS = [["1m", "1m"], ["3m", "3m"], ["5m", "5m"], ["15m", "15m"], ["30m", "30m"], ["1h", "1H"], ["4h", "4H"], ["1d", "D"], ["1w", "W"]] as const;
+const TF_SEC: Record<string, number> = { "1m": 60, "3m": 180, "5m": 300, "15m": 900, "30m": 1800, "1h": 3600, "4h": 14400, "1d": 86400, "1w": 604800 };
+const REFRESH: Record<string, number> = { "1m": 30000, "3m": 45000, "5m": 60000, "15m": 90000, "30m": 120000, "1h": 180000, "4h": 300000, "1d": 600000, "1w": 1800000 };
+const VENUE_LABEL: Record<string, string> = { "": "Best available", COINBASE: "Coinbase", KRAKEN: "Kraken" };
 const OVERLAYS: { k: Overlay; label: string; swatch: string }[] = [
   { k: "volume", label: "Volume", swatch: "bg-accent/50" }, { k: "ema", label: "EMA 20", swatch: "bg-[#f5b84b]" }, { k: "sma", label: "SMA 50", swatch: "bg-accent2" },
   { k: "vwap", label: "VWAP", swatch: "bg-[#c084fc]" }, { k: "bb", label: "Bollinger 20,2", swatch: "bg-slate-400" }, { k: "supertrend", label: "Supertrend 10,3", swatch: "bg-up" },
@@ -56,7 +57,8 @@ const LiveHeader = memo(function LiveHeader({ id, fallbackName, decimals }: { id
           ) : q ? <span className="text-sm text-subtle">{q.status === "offline" ? "Source unreachable" : "No price: awaiting licensed feed"}</span> : <Skeleton className="h-9 w-48" />}
         </div>
       </div>
-      {q?.market && <span className="mb-1 rounded-full border border-line px-2 py-0.5 text-[10px] uppercase tracking-wider text-muted">{q.exchange} · {STATE_LABEL[q.market.state] ?? q.market.state}</span>}
+      {q?.market && <span title={provenance(q)} className="mb-1 rounded-full border border-line px-2 py-0.5 text-[10px] uppercase tracking-wider text-muted">{q.exchange_name ?? q.exchange} · {STATE_LABEL[q.market.state] ?? q.market.state}</span>}
+      {q && <StatusBadge status={q.status} className="mb-1" />}
     </div>
   );
 });
@@ -77,6 +79,7 @@ export function MarketsInMotion({ defaultId, height = 460, className }: { defaul
   const [id, setId] = useState<string | null>(defaultId ?? null);
   const [reason, setReason] = useState<string | null>(null);
   const [tf, setTf] = useState("15m");
+  const [venue, setVenue] = useState("");
   const [mode, setMode] = useState<"candles" | "line">("candles");
   const [overlays, setOverlays] = useState<Set<Overlay>>(() => new Set<Overlay>(["volume", "ema", "vwap"]));
   const [hover, setHover] = useState<Hover | null>(null);
@@ -92,22 +95,36 @@ export function MarketsInMotion({ defaultId, height = 460, className }: { defaul
     if (id || !cat.data) return;
     const nifty = instruments.find((i) => i.id === "NIFTY50");
     if (nifty?.feed) setId("NIFTY50");
-    else { setId("BTCUSD"); setReason("NIFTY 50 needs a licensed NSE feed, which is not connected yet, so the chart opens on live BTC/USD."); }
+    else { setId("BTCUSD"); setReason("NIFTY 50 needs a permitted NSE feed, which is not connected yet, so the chart opens on live BTC/USD."); }
   }, [cat.data, id, instruments]);
 
   const current = instruments.find((i) => i.id === id);
-  useEffect(() => { if (current?.sources[0]?.includes("ECB") && TF_SEC[tf] < 86400) setTf("1d"); }, [current, tf]);
-  useMarketSubscription(useMemo(() => [...new Set([...(id ? [id] : []), ...wl.list])], [id, wl.list]));
+  const tfOk = useCallback((k: string) => !current || !current.timeframes || current.timeframes.length === 0 || current.timeframes.includes(k), [current]);
+  useEffect(() => {
+    if (current?.timeframes?.length && !current.timeframes.includes(tf)) setTf(current.timeframes.includes("1d") ? "1d" : current.timeframes[0]);
+  }, [current, tf]);
+  useEffect(() => { if (!current?.venues?.includes(venue)) setVenue(""); }, [current, venue]);
+  // the id actually charted: "BTCUSD" (best available exchange) or "BTCUSD@KRAKEN" (one exchange only)
+  const sid = id ? (venue ? `${id}@${venue}` : id) : null;
+  useMarketSubscription(useMemo(() => [...new Set([...(sid ? [sid] : []), ...wl.list])], [sid, wl.list]));
 
   const specs = useMemo(() => [...overlays].filter((o) => o !== "volume").map((o) => SPEC[o as Exclude<Overlay, "volume">]).join(","), [overlays]);
-  const bars = useMarketFetch<BarsResponse>(id ? `/market/bars?id=${encodeURIComponent(id)}&tf=${tf}&limit=300&indicators=${encodeURIComponent(specs)}` : null, REFRESH[tf]);
-  const data = bars.data && bars.data.id === id && bars.data.tf === tf ? bars.data : null;
+  const bars = useMarketFetch<BarsResponse>(sid ? `/market/bars?id=${encodeURIComponent(sid)}&tf=${tf}&limit=300&indicators=${encodeURIComponent(specs)}` : null, REFRESH[tf]);
+  const data = bars.data && bars.data.id === sid && bars.data.tf === tf ? bars.data : null;
 
-  // live ticks move the last candle between refreshes (no React re-render of the chart)
-  const q = useQuote(id ?? "");
+  // Live updates move the last candle between REST refreshes, but only from the SAME exchange as the loaded bars:
+  // prices from two exchanges are never mixed into one chart. If the stream switched exchange, reload the bars.
+  const q = useQuote(sid ?? "");
   useEffect(() => {
-    if (q?.price != null && q.as_of && data?.bars.length && q.status === "live") chartRef.current?.tick(q.price, Math.floor(q.as_of), TF_SEC[tf]);
-  }, [q?.price, q?.as_of, q?.status, data, tf]);
+    if (!q || q.price == null || !q.as_of || !data?.bars.length || q.status !== "live") return;
+    if (data.provider && q.provider && q.provider !== data.provider) return;   // other exchange: wait for the next REST refresh
+    chartRef.current?.tick(q.price, Math.floor(q.as_of), TF_SEC[tf]);
+  }, [q, data, tf]);
+  useLiveBars(sid, useCallback((b) => {
+    if (!data?.bars.length || data.status !== "live") return;
+    if (data.provider && b.provider !== data.provider) return;
+    chartRef.current?.bar(b, TF_SEC[tf]);
+  }, [data, tf]));
 
   useEffect(() => {
     const onFs = () => setFull(document.fullscreenElement === wrap.current);
@@ -167,10 +184,19 @@ export function MarketsInMotion({ defaultId, height = 460, className }: { defaul
         )}
         <div role="radiogroup" aria-label="Timeframe" className="flex items-center rounded-lg border border-line bg-bg/40 p-0.5">
           {TFS.map(([k, l]) => (
-            <button key={k} role="radio" aria-checked={tf === k} onClick={() => setTf(k)}
-              className={cn("num h-8 rounded-md px-2 text-xs transition", tf === k ? "tab-active" : "text-muted hover:text-fg")}>{l}</button>
+            <button key={k} role="radio" aria-checked={tf === k} onClick={() => setTf(k)} disabled={!tfOk(k)}
+              title={tfOk(k) ? undefined : "Not available from this instrument's permitted source"}
+              className={cn("num h-8 rounded-md px-2 text-xs transition disabled:cursor-not-allowed disabled:opacity-30", tf === k ? "tab-active" : "text-muted hover:text-fg")}>{l}</button>
           ))}
         </div>
+        {current?.venues && current.venues.length > 0 && (
+          <label className="flex h-9 items-center gap-1.5 rounded-lg border border-line bg-bg/40 px-2 text-xs text-muted">
+            <span className="hidden sm:inline">Exchange</span>
+            <select value={venue} onChange={(e) => setVenue(e.target.value)} aria-label="Exchange" className="bg-transparent text-fg outline-none">
+              {["", ...current.venues].map((v) => <option key={v} value={v}>{VENUE_LABEL[v] ?? v}</option>)}
+            </select>
+          </label>
+        )}
         <div className="flex items-center rounded-lg border border-line bg-bg/40 p-0.5">
           <button aria-pressed={mode === "candles"} onClick={() => setMode("candles")} title="Candlesticks" className={cn("grid h-8 w-8 place-items-center rounded-md", mode === "candles" ? "tab-active" : "text-muted")}><CandlestickChart size={15} /></button>
           <button aria-pressed={mode === "line"} onClick={() => setMode("line")} title="Line" className={cn("grid h-8 w-8 place-items-center rounded-md", mode === "line" ? "tab-active" : "text-muted")}><LineChart size={15} /></button>
@@ -200,7 +226,7 @@ export function MarketsInMotion({ defaultId, height = 460, className }: { defaul
 
       {/* quote header */}
       <div className="relative flex flex-wrap items-start justify-between gap-3 px-4 pt-4 md:px-5">
-        {id ? <LiveHeader id={id} fallbackName={current?.name ?? id} decimals={dec} /> : <Skeleton className="h-14 w-64" />}
+        {sid ? <LiveHeader id={sid} fallbackName={current?.name ?? sid} decimals={dec} /> : <Skeleton className="h-14 w-64" />}
         <div className="num grid grid-cols-5 gap-3 text-[11px] text-subtle" aria-live="off">
           {hover ? (["o", "h", "l", "c"] as const).map((k) => <div key={k}><div className="uppercase">{k}</div><div className="text-fg">{fmtPrice(hover[k], dec)}</div></div>).concat(<div key="v"><div>VOL</div><div className="text-fg">{fmtVolume(hover.v)}</div></div>)
             : <div className="col-span-5 text-right">Hover the chart for OHLC</div>}
@@ -213,7 +239,7 @@ export function MarketsInMotion({ defaultId, height = 460, className }: { defaul
         {data && data.bars.length ? (
           <PriceChart ref={chartRef} data={data} mode={mode} overlays={overlays} tz={tz} height={chartH} onHover={setHover} />
         ) : data && data.status === "awaiting_feed" ? (
-          <div className="grid h-full place-items-center p-6"><AwaitingFeed className="max-w-md" title={data.note?.includes("timeframe") ? "Timeframe not available" : "Awaiting licensed feed"}>{data.note} No chart is drawn without real data. Try another instrument or timeframe.</AwaitingFeed></div>
+          <div className="grid h-full place-items-center p-6"><AwaitingFeed className="max-w-md" title={data.note?.includes("timeframe") ? "Timeframe not available" : "AWAITING FEED"}>{data.note} No chart is drawn without real data. Try another instrument or timeframe.</AwaitingFeed></div>
         ) : bars.error && !data ? (
           <div className="grid h-full place-items-center p-6"><ConnectionNotice className="max-w-lg" /></div>
         ) : (
@@ -224,6 +250,7 @@ export function MarketsInMotion({ defaultId, height = 460, className }: { defaul
       {/* footer */}
       <div className="relative flex flex-wrap items-center justify-between gap-3 border-t border-line/60 px-4 py-2.5 md:px-5">
         <SourceLine status={data?.status ?? "connecting"} source={data?.source ?? null} url={data?.source_url} asOf={data?.as_of ?? null}
+          exchange={data?.venue ?? current?.exchange_name ?? null} id={sid}
           extra={<span className="text-subtle">· times in {tz.replace(/_/g, " ")}{data?.market?.name ? ` · ${data.market.name}` : ""}</span>} />
         <span className="text-[10px] text-subtle">Charting: <a className="underline underline-offset-2 hover:text-fg" href="https://www.tradingview.com/lightweight-charts/" target="_blank" rel="noopener noreferrer">TradingView Lightweight Charts™</a> · indicators computed by TradingWave from the source bars</span>
       </div>

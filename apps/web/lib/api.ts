@@ -224,6 +224,15 @@ export interface WebhookLog { id: string; provider: string; event_id: string; ev
 export interface FeatureFlag { key: string; label: string; description: string; default: boolean; enabled: boolean; locked: boolean; locked_reason: string | null; updated_by: string | null; updated_at: string | null }
 export interface PlatformSetting { key: string; label: string; description: string; value: number; default: number; min: number; max: number; unit: string; updated_by: string | null; updated_at: string | null }
 export interface FlagsResponse { flags: FeatureFlag[]; settings: PlatformSetting[] }
+export interface MarketProviderRow {
+  name: string; label: string; url: string; configured: boolean; data_status: string; kinds: string[]; state: string;
+  last_success: number | null; last_error: string | null; failures: number; backoff_until: number | null; calls: number; terms: string | null;
+  errors_total: number; latency_ms_avg: number | null; rate_limit_hits: number; rate_limited: boolean; rate_limited_until: number | null; venue: string | null;
+  permission: { basis: "not_required" | "documented" | "not_documented" | "private_only"; commercial_use: boolean; public_display: boolean; reference: string | null; satisfied: boolean };
+  enabled: boolean; public: boolean; requires_key: boolean; auth: "not_required" | "configured" | "missing"; plan: string | null; coverage: string[]; can_enable: boolean;
+  stream?: { state: string; last_message: number | null; last_heartbeat: number | null; reconnects: number; messages: number; errors: number; heartbeat_timeouts: number; latency_ms_avg: number | null; healthy: boolean; last_error: string | null };
+}
+export interface MarketProvidersResponse { providers: MarketProviderRow[]; cache: string; stream: { clients: number; subscribed_ids: number; running: boolean; dropped_messages: number; primary: Record<string, string | null> } }
 export interface AdminConfig {
   environment: string;
   live_trading: { enabled: false; env_value: boolean; locked: true; reason: string };
@@ -527,6 +536,8 @@ export const api = {
     setFlag: (key: string, enabled: boolean, reason: string) => request<FlagsResponse>(`/admin/flags/${encodeURIComponent(key)}`, { method: "PUT", json: { enabled, reason } }),
     setSetting: (key: string, value: number, reason: string) => request<FlagsResponse>(`/admin/settings/${encodeURIComponent(key)}`, { method: "PUT", json: { value, reason } }),
     system: () => request<SystemStatus>("/admin/system"),
+    marketProviders: () => request<MarketProvidersResponse>("/admin/market/providers"),
+    setMarketProvider: (name: string, enabled: boolean, reason: string) => request<MarketProvidersResponse>(`/admin/market/providers/${encodeURIComponent(name)}`, { method: "PUT", json: { enabled, reason } }),
     security: () => request<SecuritySummary>("/admin/security"),
     audit: (p: { actor?: string; action?: string; entity?: string; org_id?: string; since?: string; until?: string; before_seq?: number; limit?: number } = {}) =>
       request<AuditSearch>(`/admin/audit${qs(p)}`),

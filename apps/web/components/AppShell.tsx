@@ -4,7 +4,7 @@ import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import {
   Activity, Bot, Building2, CandlestickChart, ChevronsLeft, CreditCard, FlaskConical, LayoutDashboard, LogOut, Menu,
-  PlugZap, ScrollText, Settings, Shield, SlidersHorizontal, Users, Wallet, Workflow, Wrench, X,
+  PlugZap, RadioTower, ScrollText, Settings, Shield, SlidersHorizontal, Users, Wallet, Workflow, Wrench, X,
 } from "lucide-react";
 import { Logo, LogoMark } from "./Logo";
 import { ThemeToggle } from "./ThemeToggle";
@@ -42,6 +42,7 @@ const adminNav = [
     { href: "/admin/config", label: "Brokers & APIs", icon: Wrench },
     { href: "/admin/flags", label: "Flags & settings", icon: SlidersHorizontal },
     { href: "/admin/system", label: "System health", icon: Activity },
+    { href: "/admin/market", label: "Market data", icon: RadioTower },
     { href: "/admin/audit", label: "Security & audit", icon: ScrollText },
   ] },
   { group: "Return", items: [{ href: "/app", label: "Back to app", icon: LayoutDashboard, exact: true }] },

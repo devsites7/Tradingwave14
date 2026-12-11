@@ -33,7 +33,10 @@ from tw_api.modules.market_gateway.providers.news import (
 from tw_api.modules.market_gateway.service import Gateway, set_gateway
 from tw_api.modules.market_gateway.stream import Client, StreamHub, reset_hub
 
-KEYS = ("EODHD_API_KEY", "TWELVEDATA_API_KEY", "FINNHUB_API_KEY", "FMP_API_KEY", "ANGELONE_API_KEY")
+KEYS = ("EODHD_API_KEY", "TWELVEDATA_API_KEY", "FINNHUB_API_KEY", "FMP_API_KEY", "ANGELONE_API_KEY", "MARKET_PROVIDER_PERMISSIONS")
+DOC = '{"eodhd": {"commercial_use": true, "public_display": true, "reference": "test licence"}, ' \
+      '"twelvedata": {"commercial_use": true, "public_display": true, "reference": "test licence"}, ' \
+      '"finnhub": {"commercial_use": true, "public_display": true, "reference": "test licence"}}'
 
 
 @pytest.fixture(autouse=True)
@@ -130,9 +133,9 @@ def test_live_crypto_values_come_verbatim_from_the_source() -> None:
     assert it["change_basis"] == "24h rolling" and it["market"]["state"] == "open"
 
 
-def test_fx_is_labelled_delayed_ecb_reference() -> None:
+def test_fx_is_labelled_daily_reference_ecb() -> None:
     it = run(make_gw(Upstream()).snapshot(["EURUSD"]))["items"][0]
-    assert it["status"] == "delayed" and "ECB" in it["source"] and it["price"] == 1.2 and it["prev_close"] == 1.1
+    assert it["status"] == "daily_reference" and "ECB" in it["source"] and it["price"] == 1.2 and it["prev_close"] == 1.1
     assert "2026-12-10" in it["note"]
 
 
@@ -168,6 +171,7 @@ def test_last_good_value_is_served_then_marked_stale() -> None:
 
 def test_finnhub_zero_quote_outside_plan_is_never_shown(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("FINNHUB_API_KEY", "x")
+    monkeypatch.setenv("MARKET_PROVIDER_PERMISSIONS", DOC)
     it = run(make_gw(Upstream()).snapshot(["NIFTY50"]))["items"][0]
     assert it["price"] is None and it["status"] == "offline"
 
@@ -175,10 +179,11 @@ def test_finnhub_zero_quote_outside_plan_is_never_shown(monkeypatch: pytest.Monk
 def test_keyed_providers_parse_and_label(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("EODHD_API_KEY", "k")
     monkeypatch.setenv("TWELVEDATA_API_KEY", "k")
+    monkeypatch.setenv("MARKET_PROVIDER_PERMISSIONS", DOC)
     snap = run(make_gw(Upstream()).snapshot(["NIFTY50", "SPX"]))
     nifty, spx = snap["items"]
     assert nifty["source"] == "EODHD" and nifty["price"] == 24000.5 and nifty["change_pct"] == 0.42
-    assert nifty["status"] in ("delayed", "stale")
+    assert nifty["status"] in ("delayed", "stale", "market_closed")
     assert spx["price"] is None or spx["source"] in ("EODHD", "Twelve Data")
 
 
@@ -385,7 +390,7 @@ def test_routes(client: TestClient, mgw: Gateway) -> None:
     r = client.get("/api/v1/market/snapshot", params={"preset": "ticker"})
     assert r.status_code == 200
     items = r.json()["items"]
-    assert len(items) == 20
+    assert len(items) == 21
     for it in items:
         assert (it["price"] is None) == (it["status"] in ("awaiting_feed", "offline"))
     assert client.get("/api/v1/market/sessions").json()["exchanges"]

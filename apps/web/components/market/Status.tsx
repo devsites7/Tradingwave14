@@ -7,8 +7,10 @@ import { ago, retryConnection, useConnection, type FeedStatus } from "@/lib/mark
 const STYLE: Record<FeedStatus, { label: string; cls: string; dot: string; title: string }> = {
   live: { label: "Live", cls: "border-up/40 text-up bg-up/10", dot: "bg-up animate-pulse-dot", title: "Real-time data from the named source" },
   delayed: { label: "Delayed", cls: "border-accent2/40 text-accent2 bg-accent2/10", dot: "bg-accent2", title: "The source publishes this with a delay" },
+  daily_reference: { label: "Daily reference", cls: "border-accent2/40 text-accent2 bg-accent2/10", dot: "bg-accent2", title: "Official once-a-day reference rate (delayed). Not a live or tradable price" },
+  market_closed: { label: "Market closed", cls: "border-line text-muted bg-raised/60", dot: "bg-muted", title: "Last value printed; the market is closed now" },
   stale: { label: "Stale", cls: "border-warn/40 text-warn bg-warn/10", dot: "bg-warn", title: "Real value, older than expected for an open market" },
-  awaiting_feed: { label: "Awaiting feed", cls: "border-line text-subtle bg-raised/60", dot: "bg-subtle", title: "No licensed feed is configured yet: no number is shown" },
+  awaiting_feed: { label: "Awaiting feed", cls: "border-line text-subtle bg-raised/60", dot: "bg-subtle", title: "No permitted feed is configured yet: no number is shown" },
   offline: { label: "Offline", cls: "border-down/40 text-down bg-down/10", dot: "bg-down", title: "The source is unreachable right now" },
   illustrative: { label: "Illustrative", cls: "border-line text-muted bg-raised/60", dot: "bg-muted", title: "Decorative animation, not market data" },
   connecting: { label: "Connecting", cls: "border-line text-muted bg-raised/60", dot: "bg-muted animate-pulse", title: "Connecting to the market data service" },
@@ -26,7 +28,7 @@ export const StatusBadge = memo(function StatusBadge({ status, className, compac
 });
 
 /** "Source · updated 12s ago" line. Re-renders itself every 5 s only. */
-export function SourceLine({ source, url, asOf, status, extra, className }: { source: string | null; url?: string | null; asOf: number | null; status: FeedStatus; extra?: React.ReactNode; className?: string }) {
+export function SourceLine({ source, url, asOf, status, extra, className, exchange, id }: { source: string | null; url?: string | null; asOf: number | null; status: FeedStatus; extra?: React.ReactNode; className?: string; exchange?: string | null; id?: string | null }) {
   const [, tick] = useState(0);
   useEffect(() => { const t = setInterval(() => tick((n) => n + 1), 5000); return () => clearInterval(t); }, []);
   return (
@@ -34,8 +36,10 @@ export function SourceLine({ source, url, asOf, status, extra, className }: { so
       <StatusBadge status={status} />
       {source ? (
         <span>Source: {url ? <a href={url} target="_blank" rel="noopener noreferrer" className="underline decoration-line underline-offset-2 hover:text-fg">{source}</a> : source}</span>
-      ) : status === "awaiting_feed" ? <span>No licensed source configured</span> : null}
-      {asOf ? <span className="num">· updated {ago(asOf)}</span> : null}
+      ) : status === "awaiting_feed" ? <span>No permitted source configured</span> : null}
+      {exchange ? <span>· Exchange: {exchange}</span> : null}
+      {asOf ? <span className="num" title={new Date(asOf * 1000).toISOString()}>· updated {ago(asOf)}</span> : null}
+      {id ? <span className="num">· {id}</span> : null}
       {extra}
     </div>
   );

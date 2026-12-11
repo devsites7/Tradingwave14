@@ -82,6 +82,9 @@ EXCHANGES: dict[str, Exchange] = {e.id: e for e in [
     Exchange("FX", "Foreign exchange (24×5)", "America/New_York", (), "fx", mode="24x5",
              notes="Spot FX trades from Sunday 17:00 to Friday 17:00 New York time. ECB reference rates are fixed once per "
                    "TARGET business day around 16:00 CET."),
+    Exchange("GLOBAL", "Global commodities (OTC spot / futures, ~24×5)", "America/New_York", (), "commodity", mode="24x5",
+             notes="Spot metals and energy futures trade almost continuously Sunday evening to Friday evening New York time, "
+                   "with a daily maintenance break that is not modelled here."),
 ]}
 
 

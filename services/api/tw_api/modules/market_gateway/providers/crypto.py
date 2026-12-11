@@ -13,6 +13,8 @@ from .base import TF_SECONDS, Provider, f, resample
 
 CB = "https://api.exchange.coinbase.com"
 _CB_NATIVE = {60, 300, 900, 3600, 21600, 86400}
+# timeframes Coinbase has no native granularity for -> granularity they are built from
+_CB_BUILD = {180: 60, 1800: 900, 14400: 3600, 604800: 86400}
 
 
 class Coinbase(Provider):
@@ -24,6 +26,7 @@ class Coinbase(Provider):
     freshness = 120.0
     quote_ttl = 10.0
     terms_note = "Public market data from Coinbase Exchange, shown with attribution."
+    venue = "Coinbase Exchange"
 
     def __init__(self, client: ProviderClient | None = None) -> None:
         super().__init__(client or ProviderClient("coinbase", min_interval=0.12))
@@ -54,7 +57,7 @@ class Coinbase(Provider):
 
     async def bars(self, ins: Instrument, tf: str, limit: int) -> list[Bar] | None:
         sec = TF_SECONDS[tf]
-        gran = sec if sec in _CB_NATIVE else {180: 60, 1800: 900, 604800: 86400}[sec]
+        gran = sec if sec in _CB_NATIVE else _CB_BUILD[sec]
         factor = sec // gran
         pages = min(4, max(1, -(-limit * factor // 300)))
         out: list[Bar] = []
@@ -78,7 +81,7 @@ class Coinbase(Provider):
 
 
 KR = "https://api.kraken.com/0/public"
-_KR_IV = {60: 1, 300: 5, 900: 15, 1800: 30, 3600: 60, 86400: 1440, 604800: 10080}
+_KR_IV = {60: 1, 300: 5, 900: 15, 1800: 30, 3600: 60, 14400: 240, 86400: 1440, 604800: 10080}
 
 
 class Kraken(Provider):
@@ -90,6 +93,7 @@ class Kraken(Provider):
     freshness = 120.0
     quote_ttl = 10.0
     terms_note = "Public market data from Kraken, shown with attribution."
+    venue = "Kraken"
 
     def __init__(self, client: ProviderClient | None = None) -> None:
         super().__init__(client or ProviderClient("kraken", min_interval=1.0))
