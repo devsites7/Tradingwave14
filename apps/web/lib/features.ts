@@ -43,7 +43,7 @@ export const FEATURES: Feature[] = [
       { t: "Causal indicators", d: "No indicator can see the future: every value is tested to depend only on bars up to its own." },
     ],
     steps: ["Choose a saved strategy version", "Set symbol, timeframe, dates, capital and slippage", "Pick the charge model", "Read metrics, curves and every trade"],
-    note: "Backtests currently run on deterministic synthetic bars, clearly labelled, until a licensed historical feed is connected. Simulated results do not guarantee future returns.",
+    note: "Crypto backtests (COINBASE:/KRAKEN: BTC, ETH, SOL) run on real historical candles from that one exchange's public API, in USD, with its base-tier taker fee. Indian instruments still run on deterministic synthetic bars, clearly labelled, until a licensed historical feed is connected. Simulated results do not guarantee future returns.",
   },
   {
     slug: "paper-trading", title: "Paper Trading", eyebrow: "Rehearse", status: "Available now",

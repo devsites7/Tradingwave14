@@ -1,8 +1,11 @@
 """market-data-svc (Phase-1 slice): instruments, indicators and synthetic bars.
 
-Every bar served here comes from the deterministic synthetic generator and is
+Every bar served by ``/bars`` comes from the deterministic synthetic generator and is
 flagged as such (``X-Data-Source: synthetic`` header, ``synthetic`` fields),
-until a licensed vendor feed is wired in Phase 2.
+until a licensed vendor feed is wired in Phase 2. The instrument master also lists
+venue-pinned crypto (``COINBASE:BTCUSD`` ...) with ``synthetic: false``: those are
+backtested on real exchange candles and never get synthetic bars here (their charts
+use ``/market/bars``).
 """
 
 from __future__ import annotations
@@ -12,7 +15,7 @@ from typing import Any
 
 from fastapi import APIRouter, HTTPException, Query, Response
 from wave_core.bars import IST, TIMEFRAME_MINUTES
-from wave_core.charges import describe_schedules
+from wave_core.charges import describe_crypto_fees, describe_schedules
 from wave_core.indicators import list_indicators
 from wave_core.instruments import get_instrument, normalize_symbol, search_instruments
 from wave_core.synthetic import SyntheticDataError, generate_bars
@@ -37,10 +40,19 @@ def charge_schedules() -> list[dict[str, Any]]:
     return describe_schedules()
 
 
+@router.get("/charges/crypto", summary="Crypto exchange taker fees used for crypto backtests (with source URLs)")
+def crypto_fees() -> list[dict[str, Any]]:
+    return describe_crypto_fees()
+
+
 @router.get("/instruments")
 def instruments(response: Response, q: str = Query("", max_length=40), limit: int = Query(50, ge=1, le=200)) -> list[dict[str, Any]]:
-    response.headers.update(SYNTHETIC_HEADERS)
-    return [i.to_public() for i in search_instruments(q, limit)]
+    hits = search_instruments(q, limit)
+    if all(i.synthetic for i in hits):
+        response.headers.update(SYNTHETIC_HEADERS)
+    else:  # per-instrument ``synthetic`` / ``data_source`` fields say which is which
+        response.headers.update({"X-Data-Source": "mixed"})
+    return [i.to_public() for i in hits]
 
 
 def default_range(timeframe: str, end: date) -> date:
@@ -58,8 +70,14 @@ def bars(
     if timeframe not in TIMEFRAME_MINUTES:
         raise HTTPException(422, f"timeframe must be one of {', '.join(TIMEFRAME_MINUTES)}")
     sym = normalize_symbol(symbol)
-    if get_instrument(sym) is None:
+    inst = get_instrument(sym)
+    if inst is None:
         raise HTTPException(404, f"Unknown instrument {sym}")
+    if not inst.synthetic:
+        raise HTTPException(
+            422, f"{sym} uses real {inst.data_source} exchange data only and has no synthetic bars; "
+            "use /market/bars for its chart",
+        )
     now = now_ist()
     end = min(end or now.date(), now.date())
     start = start or default_range(timeframe, end)

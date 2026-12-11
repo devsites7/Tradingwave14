@@ -4,6 +4,12 @@ This is a *seed* list so the product works end-to-end before the licensed
 point-in-time instrument master (Phase 2) is loaded. Lot sizes and tick sizes
 are illustrative and MUST be verified against the exchange contract master
 before any real use; F&O lot sizes change periodically.
+
+Crypto instruments (segment ``CRYPTO``) are *venue-pinned*: ``COINBASE:BTCUSD``
+only ever uses Coinbase Exchange candles and ``KRAKEN:BTCUSD`` only Kraken's, so
+one backtest series never mixes prices from two exchanges. They trade 24x7 in
+USD, in fractional quantities, and are never generated synthetically: their
+bars come from the exchange's public REST API (see the API's backtest loader).
 """
 
 from __future__ import annotations
@@ -11,7 +17,8 @@ from __future__ import annotations
 import hashlib
 from dataclasses import asdict, dataclass
 
-SUPPORTED_EXCHANGES = {"NSE", "BSE", "NFO"}
+SUPPORTED_EXCHANGES = {"NSE", "BSE", "NFO", "COINBASE", "KRAKEN"}
+CRYPTO_EXCHANGES = {"COINBASE": "Coinbase Exchange", "KRAKEN": "Kraken"}
 KNOWN_BUT_UNSUPPORTED = {"MCX": "MCX commodities are planned (Phase 2 market data)", "CDS": "Currency derivatives are planned"}
 
 
@@ -19,17 +26,34 @@ KNOWN_BUT_UNSUPPORTED = {"MCX": "MCX commodities are planned (Phase 2 market dat
 class Instrument:
     symbol: str  # canonical "EXCHANGE:TICKER"
     exchange: str
-    segment: str  # NSE_EQ | BSE_EQ | NSE_FO
-    kind: str  # equity | future
+    segment: str  # NSE_EQ | BSE_EQ | NSE_FO | CRYPTO
+    kind: str  # equity | future | crypto_spot
     name: str
     lot_size: int
     tick_size: float
-    base_price: float  # anchor for the synthetic generator only
+    base_price: float  # anchor for the synthetic generator only (0 for real-data instruments)
+    currency: str = "INR"
+    data_source: str = "synthetic"  # "synthetic" | "coinbase" | "kraken"
+    product: str | None = None  # the exchange's own product / pair id (crypto)
+    qty_step: str | None = None  # fractional quantity increment (crypto); None = whole lots
+    min_qty: str | None = None  # exchange minimum order size in base units, if published
+    min_notional: str | None = None  # exchange minimum order value in quote currency, if published
+
+    @property
+    def is_crypto(self) -> bool:
+        return self.segment == "CRYPTO"
+
+    @property
+    def synthetic(self) -> bool:
+        return self.data_source == "synthetic"
 
     def to_public(self) -> dict[str, object]:
-        d = asdict(self)
+        d = {k: v for k, v in asdict(self).items() if v is not None}
         d.pop("base_price")
-        d["synthetic"] = True
+        d["synthetic"] = self.synthetic
+        if self.is_crypto:
+            d["venue"] = CRYPTO_EXCHANGES[self.exchange]
+            d["hours"] = "24x7"
         return d
 
 
@@ -75,7 +99,32 @@ def _build() -> dict[str, Instrument]:
     return out
 
 
-INSTRUMENTS: dict[str, Instrument] = _build()
+# Venue-pinned spot crypto. Increments and minimums are the exchanges' own published values
+# (checked 2026-12-11): Coinbase GET https://api.exchange.coinbase.com/products/<id> (base_increment 0.00000001,
+# quote_increment 0.01, min_market_funds 1 USD); Kraken GET https://api.kraken.com/0/public/AssetPairs
+# (lot_decimals 8; tick_size XBTUSD 0.1, ETHUSD 0.01, SOLUSD 0.01; ordermin 0.00006 / 0.002 / 0.05; costmin 0.5 USD).
+_CRYPTO = [
+    # (exchange, ticker, name, product, tick, qty_step, min_qty, min_notional)
+    ("COINBASE", "BTCUSD", "Bitcoin / US Dollar (Coinbase Exchange)", "BTC-USD", 0.01, "0.00000001", None, "1"),
+    ("COINBASE", "ETHUSD", "Ethereum / US Dollar (Coinbase Exchange)", "ETH-USD", 0.01, "0.00000001", None, "1"),
+    ("COINBASE", "SOLUSD", "Solana / US Dollar (Coinbase Exchange)", "SOL-USD", 0.01, "0.00000001", None, "1"),
+    ("KRAKEN", "BTCUSD", "Bitcoin / US Dollar (Kraken)", "XBTUSD", 0.1, "0.00000001", "0.00006", "0.5"),
+    ("KRAKEN", "ETHUSD", "Ethereum / US Dollar (Kraken)", "ETHUSD", 0.01, "0.00000001", "0.002", "0.5"),
+    ("KRAKEN", "SOLUSD", "Solana / US Dollar (Kraken)", "SOLUSD", 0.01, "0.00000001", "0.05", "0.5"),
+]
+
+
+def _build_crypto() -> dict[str, Instrument]:
+    out: dict[str, Instrument] = {}
+    for ex, t, n, prod, tick, step, mq, mn in _CRYPTO:
+        out[f"{ex}:{t}"] = Instrument(
+            f"{ex}:{t}", ex, "CRYPTO", "crypto_spot", n, 1, tick, 0.0, currency="USD", data_source=ex.lower(),
+            product=prod, qty_step=step, min_qty=mq, min_notional=mn,
+        )
+    return out
+
+
+INSTRUMENTS: dict[str, Instrument] = _build() | _build_crypto()
 
 
 def normalize_symbol(symbol: str) -> str:

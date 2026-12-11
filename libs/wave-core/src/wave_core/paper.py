@@ -23,6 +23,8 @@ from .instruments import Instrument
 
 
 def default_charges_model(dsl: StrategyDSL, inst: Instrument) -> str:
+    if inst.is_crypto:
+        return "crypto_spot_taker"
     if inst.kind == "future":
         return "india_fno_futures"
     if dsl.session and dsl.session.square_off:

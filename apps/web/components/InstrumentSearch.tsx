@@ -6,7 +6,7 @@ import { api, errMsg, type Instrument } from "@/lib/api";
 export const instrumentKey = (i: Instrument) => (i.symbol.includes(":") ? i.symbol : `${i.exchange}:${i.symbol}`);
 
 /** Accessible combobox over GET /instruments?q= */
-export function InstrumentSearch({ onSelect, placeholder = "Search NSE / BSE / MCX…", label = "Search instruments", className = "" }:
+export function InstrumentSearch({ onSelect, placeholder = "Search NSE / BSE / crypto…", label = "Search instruments", className = "" }:
   { onSelect: (i: Instrument) => void; placeholder?: string; label?: string; className?: string }) {
   const [q, setQ] = useState("");
   const [items, setItems] = useState<Instrument[]>([]);
@@ -58,7 +58,7 @@ export function InstrumentSearch({ onSelect, placeholder = "Search NSE / BSE / M
               onMouseDown={(e) => { e.preventDefault(); pick(i); }} onMouseEnter={() => setActive(idx)}
               className={`flex cursor-pointer items-center justify-between rounded-lg px-3 py-2 text-sm ${idx === active ? "bg-raised" : ""}`}>
               <span className="num font-medium">{i.symbol}</span>
-              <span className="text-[11px] text-subtle">{i.exchange} · {i.segment}{i.lot_size > 1 ? ` · lot ${i.lot_size}` : ""}</span>
+              <span className="text-[11px] text-subtle">{i.exchange} · {i.segment}{i.lot_size > 1 ? ` · lot ${i.lot_size}` : ""}{i.synthetic === false ? " · real data" : ""}</span>
             </li>
           ))}
         </ul>

@@ -16,9 +16,9 @@ import numpy as np
 
 from . import ENGINE_VERSION, INDICATOR_LIB_VERSION
 from .bars import Bars
-from .charges import schedule_for
+from .charges import CRYPTO_CHARGES_MODELS, schedule_for
 from .dsl import StrategyDSL, canonical_json, content_hash
-from .engine import EngineConfig, Portfolio, RuntimeState, StrategyEngine, TradeRecord
+from .engine import EngineConfig, Portfolio, RuntimeState, StrategyEngine, TradeRecord, qty_out
 from .instruments import get_instrument
 from .metrics import compute_metrics, drawdown_series
 from .money import D
@@ -70,6 +70,18 @@ def engine_config_for(symbol: str, charges_model: str, slippage_bps: Decimal) ->
     inst = get_instrument(symbol)
     if inst is None:
         raise ValueError(f"unknown instrument {symbol}")
+    if inst.is_crypto or charges_model in CRYPTO_CHARGES_MODELS:
+        if not inst.is_crypto:
+            raise ValueError(f"{charges_model} applies to crypto instruments only")
+        if charges_model not in CRYPTO_CHARGES_MODELS:
+            raise ValueError("crypto instruments need charges_model crypto_spot_taker")
+        return EngineConfig(
+            symbol=inst.symbol, exchange=inst.exchange, lot_size=inst.lot_size, tick_size=D(inst.tick_size),
+            charges_model=charges_model, slippage_bps=D(slippage_bps),
+            qty_step=D(inst.qty_step) if inst.qty_step else None,
+            min_qty=D(inst.min_qty) if inst.min_qty else None,
+            min_notional=D(inst.min_notional) if inst.min_notional else None,
+        )
     if charges_model == "india_fno_futures" and inst.kind != "future":
         raise ValueError("india_fno_futures charges apply to futures instruments only")
     if charges_model != "india_fno_futures" and inst.kind == "future":
@@ -97,6 +109,10 @@ def run_backtest(dsl: StrategyDSL, bars: Bars, cfg: BacktestConfig) -> BacktestR
     if cfg.charges_model == "india_equity_delivery" and dsl.entry.side == "short":
         raise ValueError("short selling is not possible with delivery charges (no short delivery in India)")
     ecfg = engine_config_for(cfg.symbol, cfg.charges_model, cfg.slippage_bps)
+    inst = get_instrument(cfg.symbol)
+    crypto = bool(inst and inst.is_crypto)
+    if crypto and bars.synthetic:
+        raise ValueError(f"{cfg.symbol} must be backtested on real exchange bars, never synthetic ones")
     engine = StrategyEngine(dsl, bars, ecfg)
     st = RuntimeState()
     pf = Portfolio(cash=D(cfg.capital))
@@ -122,13 +138,14 @@ def run_backtest(dsl: StrategyDSL, bars: Bars, cfg: BacktestConfig) -> BacktestR
     metrics = compute_metrics(
         D(cfg.capital), final, equity, bars.day_id,
         bars.ts[0] if n else None, bars.close_ts[-1] if n else None, trades, pf.total_charges,
+        **({"periods_per_year": 365} if crypto else {}),
     )
     dd = drawdown_series(equity, float(cfg.capital)) if n else np.array([])
     idx = _sample(n)
     curve = [{"ts": bars.close_ts[i].isoformat(), "equity": round(float(equity[i]), 2)} for i in idx]
     ddc = [{"ts": bars.close_ts[i].isoformat(), "dd": round(float(dd[i]), 6)} for i in idx]
     versions = sorted({f.charges.version for f in fills})
-    if n and schedule_for(bars.ts[0].date())[1]:
+    if n and not crypto and schedule_for(bars.ts[0].date())[1]:
         notes.append("bars before 2024-10-01 are charged with the oldest modelled schedule (IN-2024.10)")
     config = {
         "engine_version": ENGINE_VERSION,
@@ -141,6 +158,9 @@ def run_backtest(dsl: StrategyDSL, bars: Bars, cfg: BacktestConfig) -> BacktestR
         "strategy_hash": content_hash(dsl),
         "fill_model": "signal_on_close/fill_next_open+slippage_bps; stops pessimistic",
     }
+    if crypto:
+        assert inst is not None
+        config |= {"currency": inst.currency, "qty_step": inst.qty_step, "fees": "exchange base-tier taker fee per fill"}
     data = {
         "source": bars.meta.get("source", "external"),
         "synthetic": bars.synthetic,
@@ -149,6 +169,10 @@ def run_backtest(dsl: StrategyDSL, bars: Bars, cfg: BacktestConfig) -> BacktestR
         "first_ts": bars.ts[0].isoformat() if n else None,
         "last_ts": bars.ts[-1].isoformat() if n else None,
     }
+    if not bars.synthetic and bars.meta.get("exchange"):
+        data |= {k: bars.meta[k] for k in ("provider", "exchange", "venue", "product", "endpoint", "timezone",
+                                           "native_granularity_s", "first_bar", "last_bar", "bar_count",
+                                           "missing_intervals") if k in bars.meta}
     result = BacktestResult(
         metrics=metrics,
         equity_curve=curve,
@@ -156,7 +180,7 @@ def run_backtest(dsl: StrategyDSL, bars: Bars, cfg: BacktestConfig) -> BacktestR
         trades=[t.to_dict() for t in trades],
         fills=[
             {
-                "ts": f.ts, "side": f.side, "qty": f.qty, "price": float(f.price), "order_type": f.order_type,
+                "ts": f.ts, "side": f.side, "qty": qty_out(f.qty), "price": float(f.price), "order_type": f.order_type,
                 "reason": f.reason, "position_id": f.position_id, "charges": f.charges.to_dict(),
             }
             for f in fills

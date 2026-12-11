@@ -156,6 +156,12 @@ def generate_bars(
     ``until`` (aware datetime) drops bars that would not have *closed* by then,
     so callers never receive "future" bars relative to a simulated clock.
     """
+    inst = get_instrument(symbol)
+    if inst is not None and not inst.synthetic:
+        # Real-data instruments (venue-pinned crypto) must never get made-up prices.
+        raise SyntheticDataError(
+            f"{inst.symbol} uses real {inst.data_source} exchange data only; synthetic bars are not generated for it"
+        )
     if end < start:
         raise SyntheticDataError("end must not be before start")
     if start.year < EPOCH_YEAR:

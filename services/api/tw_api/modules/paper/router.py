@@ -286,6 +286,8 @@ def deploy(body: DeploymentIn, ctx: Ctx = Depends(entitled("paper_deployments"))
     inst = get_instrument(symbol)
     if inst is None:
         raise HTTPException(422, f"Unknown instrument {symbol}")
+    if inst.is_crypto:
+        raise HTTPException(422, "Paper trading is not available for crypto yet; crypto supports backtests on real exchange data.")
     timeframe = body.timeframe or v.dsl["timeframe"]
     if timeframe not in TIMEFRAME_MINUTES:
         raise HTTPException(422, f"timeframe must be one of {', '.join(TIMEFRAME_MINUTES)}")

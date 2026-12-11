@@ -16,6 +16,7 @@ from typing import Any
 from sqlalchemy.orm import Session
 from wave_core import ENGINE_VERSION
 from wave_core.backtest import BacktestConfig, run_backtest
+from wave_core.bars import Bars
 from wave_core.dsl import StrategyDSL, canonical_json
 from wave_core.synthetic import generate_bars
 
@@ -27,17 +28,32 @@ DISCLAIMER = (
     "Hypothetical, simulated results on synthetic data. They are not real trades, include modelled "
     "charges and slippage only, and do not indicate future returns."
 )
+REAL_DATA_VENUES = {"coinbase": "Coinbase Exchange", "kraken": "Kraken"}
+
+
+def disclaimer_for(data_source: str | None) -> str:
+    """Synthetic runs keep the synthetic wording; real-data (crypto) runs say where the candles came from."""
+    venue = REAL_DATA_VENUES.get(data_source or "")
+    if venue is None:
+        return DISCLAIMER
+    return (
+        f"Hypothetical, simulated results on real historical {venue} candles (public market data). The trades are "
+        f"simulated, not real; they include the exchange's base-tier taker fee and the configured slippage only, and "
+        f"do not indicate future returns. Amounts are in USD."
+    )
 
 
 def config_hash(params: dict[str, Any]) -> str:
     return hashlib.sha256(canonical_json(params).encode()).hexdigest()
 
 
-def submit(db: Session, run: BacktestRun, dsl: StrategyDSL) -> BacktestRun:
+def submit(db: Session, run: BacktestRun, dsl: StrategyDSL, bars: Bars | None = None,
+           fetch: dict[str, Any] | None = None) -> BacktestRun:
+    """``bars``: real bars already loaded by the caller (crypto); ``None`` = synthetic bars (Indian instruments)."""
     run.status = "running"
     db.flush()
     try:
-        _execute(run, dsl)
+        _execute(run, dsl, bars, fetch)
         run.status = "completed"
     except (ValueError, ArithmeticError) as exc:  # user-correctable problems (range, sizing, model mismatch)
         run.status, run.error = "failed", str(exc)
@@ -48,8 +64,9 @@ def submit(db: Session, run: BacktestRun, dsl: StrategyDSL) -> BacktestRun:
     return run
 
 
-def _execute(run: BacktestRun, dsl: StrategyDSL) -> None:
-    bars = generate_bars(run.symbol, run.timeframe, run.start_date, run.end_date)
+def _execute(run: BacktestRun, dsl: StrategyDSL, bars: Bars | None = None, fetch: dict[str, Any] | None = None) -> None:
+    if bars is None:
+        bars = generate_bars(run.symbol, run.timeframe, run.start_date, run.end_date)
     if len(bars) == 0:
         raise ValueError("no bars in the requested range")
     res = run_backtest(
@@ -57,7 +74,10 @@ def _execute(run: BacktestRun, dsl: StrategyDSL) -> None:
     )
     run.metrics = res.metrics
     run.result_hash = res.result_hash
-    run.data_source = "synthetic" if bars.synthetic else "vendor"
+    if bars.synthetic:
+        run.data_source = "synthetic"
+    else:
+        run.data_source = str(bars.meta.get("provider") or "vendor")
     run.result = {
         "equity_curve": res.equity_curve,
         "drawdown": res.drawdown,
@@ -68,6 +88,8 @@ def _execute(run: BacktestRun, dsl: StrategyDSL) -> None:
         "config": res.config,
         "data": res.data,
     }
+    if fetch:
+        run.result["data_fetch"] = fetch  # cache hit/miss and request count: outside the hashed result
 
 
 def engine_version() -> str:

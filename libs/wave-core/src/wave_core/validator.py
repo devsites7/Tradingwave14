@@ -20,11 +20,12 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass, field
 from datetime import time
+from decimal import Decimal
 from typing import Any
 
 from pydantic import ValidationError
 
-from .bars import TIMEFRAME_MINUTES
+from .bars import CRYPTO_TIMEFRAME_SECONDS, TIMEFRAME_MINUTES
 from .dsl import (
     SCHEMA_VERSION,
     Condition,
@@ -40,7 +41,7 @@ from .instruments import KNOWN_BUT_UNSUPPORTED, SUPPORTED_EXCHANGES, get_instrum
 
 EXCHANGE_HOURS = {"NSE": (time(9, 15), time(15, 30)), "BSE": (time(9, 15), time(15, 30)), "NFO": (time(9, 15), time(15, 30))}
 MAX_SHIFT = 500
-_SYMBOL_RE = re.compile(r"^[A-Z]{2,5}:[A-Z0-9&\-_.]{1,40}$")
+_SYMBOL_RE = re.compile(r"^[A-Z]{2,8}:[A-Z0-9&\-_.]{1,40}$")
 _HHMM = re.compile(r"^([01]\d|2[0-3]):([0-5]\d)$")
 
 
@@ -107,7 +108,7 @@ def validate_dsl(raw: dict[str, Any] | StrategyDSL) -> ValidationResult:
         return ValidationResult(False, errors)
 
     # ---- timeframe ---------------------------------------------------------
-    if s.timeframe not in TIMEFRAME_MINUTES:
+    if s.timeframe not in TIMEFRAME_MINUTES and s.timeframe not in CRYPTO_TIMEFRAME_SECONDS:
         errors.append(Issue("TIMEFRAME", "timeframe", f"unsupported timeframe {s.timeframe!r}; use one of {', '.join(TIMEFRAME_MINUTES)}"))
 
     # ---- instruments -------------------------------------------------------
@@ -134,6 +135,13 @@ def validate_dsl(raw: dict[str, Any] | StrategyDSL) -> ValidationResult:
     segments = {i.segment for i in instruments}
     is_fno = any(i.kind == "future" for i in instruments)
     is_equity = any(i.kind == "equity" for i in instruments)
+    crypto = [i for i in instruments if i.is_crypto]
+    if s.timeframe in CRYPTO_TIMEFRAME_SECONDS and s.timeframe not in TIMEFRAME_MINUTES and len(crypto) != len(instruments):
+        errors.append(Issue("TIMEFRAME", "timeframe", f"unsupported timeframe {s.timeframe!r}; use one of {', '.join(TIMEFRAME_MINUTES)}"))
+    if crypto and len(crypto) != len(instruments):
+        errors.append(Issue("SEGMENT", "instruments", "crypto and Indian instruments cannot be mixed in one strategy"))
+    if len({i.exchange for i in crypto}) > 1:
+        errors.append(Issue("SEGMENT", "instruments", "use one crypto exchange per strategy (prices from different exchanges are never mixed)"))
 
     # ---- conditions --------------------------------------------------------
     if not s.entry.conditions:
@@ -180,7 +188,22 @@ def validate_dsl(raw: dict[str, Any] | StrategyDSL) -> ValidationResult:
             errors.append(Issue("SIZING", "sizing.mode", "risk_pct sizing needs a stop_loss_pct"))
         if z.value > 10:
             errors.append(Issue("SIZING", "sizing.value", "risk per trade above 10% of capital is not allowed"))
-    if z.mode in ("fixed_qty", "lots") and z.value != int(z.value):
+    if crypto:
+        if z.mode == "lots":
+            errors.append(Issue("SEGMENT", "sizing.mode", "lots sizing does not apply to spot crypto; use fixed_qty, pct_capital, fixed_amount or risk_pct"))
+        if z.mode == "fixed_qty" and z.value > 0:
+            for inst in crypto:
+                step = Decimal(inst.qty_step or "1")
+                q = Decimal(repr(float(z.value)))
+                if q % step != 0:
+                    errors.append(Issue("SIZING", "sizing.value", f"{inst.symbol} quantity must be a multiple of {inst.qty_step}"))
+                elif inst.min_qty and q < Decimal(inst.min_qty):
+                    errors.append(Issue("SIZING", "sizing.value", f"{inst.symbol} minimum order size is {inst.min_qty}"))
+        if s.entry.side == "short":
+            errors.append(Issue("SEGMENT", "entry.side", "spot crypto cannot be sold short (no margin in v1); use a long strategy"))
+        if s.session is not None:
+            errors.append(Issue("SESSION", "session", "crypto trades 24x7 (UTC); session windows and square-off apply to Indian markets only"))
+    if z.mode in ("fixed_qty", "lots") and z.value != int(z.value) and not crypto:
         errors.append(Issue("SIZING", "sizing.value", f"{z.mode} must be a whole number"))
     if z.mode == "lots" and is_equity:
         errors.append(Issue("SEGMENT", "sizing.mode", "lots sizing applies to F&O instruments only"))
@@ -205,6 +228,8 @@ def validate_dsl(raw: dict[str, Any] | StrategyDSL) -> ValidationResult:
         if st and en and st >= en:
             errors.append(Issue("SESSION", "session", "start must be before end"))
         for inst in instruments:
+            if inst.exchange not in EXCHANGE_HOURS:
+                continue
             o, c = EXCHANGE_HOURS[inst.exchange]
             if st and st < o:
                 errors.append(Issue("SESSION", "session.start", f"{inst.exchange} opens at {o:%H:%M} IST"))
@@ -310,7 +335,7 @@ def required_warmup(s: StrategyDSL) -> int:
 # --------------------------------------------------------------------------
 
 _TF_WORDS = {"1m": "1-minute", "3m": "3-minute", "5m": "5-minute", "10m": "10-minute", "15m": "15-minute",
-             "30m": "30-minute", "1h": "hourly", "1d": "daily"}
+             "30m": "30-minute", "1h": "hourly", "4h": "4-hour", "1d": "daily"}
 _OP_WORDS = {">": "is above", "<": "is below", ">=": "is at or above", "<=": "is at or below",
              "crosses_above": "crosses above", "crosses_below": "crosses below"}
 _SIZING = {

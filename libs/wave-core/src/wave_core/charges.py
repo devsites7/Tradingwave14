@@ -182,3 +182,91 @@ def describe_schedules() -> list[dict[str, object]]:
         }
         for s in SCHEDULES
     ]
+
+
+# --------------------------------------------------------------------------
+# Spot crypto: exchange taker fee only (no Indian levies; quoted in USD)
+# --------------------------------------------------------------------------
+#
+# Backtests fill at market (next bar open, stops), i.e. as a *taker*, so each fill pays the exchange's
+# published BASE-TIER taker fee (the tier a new account with no 30-day volume is in). Values were read from the
+# exchanges' official fee pages on 2026-12-11 and must be re-checked when the exchanges change their schedules:
+#
+#   Coinbase Exchange  https://exchange.coinbase.com/fees  -> "Up to $10k": taker 0.60%, maker 0.40%
+#   Kraken Pro         https://www.kraken.com/pro/fees     -> Tier 1 ($0+) spot: maker 0.40%, taker 0.80%
+#
+# Not modelled: volume-tier discounts, Kraken's "-0.02% on selected discounted pairs" promotion, KFEE credits,
+# deposit/withdrawal/funding fees, spreads beyond the configured slippage, taxes. The fee is rounded half-up to
+# the cent per fill.
+
+CRYPTO_CHARGES_MODELS = ("crypto_spot_taker",)
+ALL_CHARGES_MODELS = CHARGES_MODELS + CRYPTO_CHARGES_MODELS
+
+
+@dataclass(frozen=True)
+class CryptoFeeSchedule:
+    version: str
+    exchange: str
+    venue: str
+    taker_pct: Decimal  # percent of notional
+    maker_pct: Decimal  # informational; fills in the simulator are taker fills
+    source_url: str
+    checked: date
+
+
+CRYPTO_FEE_SCHEDULES: dict[str, CryptoFeeSchedule] = {
+    "COINBASE": CryptoFeeSchedule(
+        version="COINBASE-EXCHANGE-BASE-2026.12", exchange="COINBASE", venue="Coinbase Exchange",
+        taker_pct=_P("0.60"), maker_pct=_P("0.40"),
+        source_url="https://exchange.coinbase.com/fees", checked=date(2026, 12, 11),
+    ),
+    "KRAKEN": CryptoFeeSchedule(
+        version="KRAKEN-PRO-TIER1-2026.12", exchange="KRAKEN", venue="Kraken Pro",
+        taker_pct=_P("0.80"), maker_pct=_P("0.40"),
+        source_url="https://www.kraken.com/pro/fees", checked=date(2026, 12, 11),
+    ),
+}
+
+
+@dataclass(frozen=True)
+class CryptoFeeBreakdown:
+    exchange_fee: Decimal
+    total: Decimal
+    version: str
+    currency: str = "USD"
+
+    def to_dict(self) -> dict[str, str]:
+        return {k: str(v) for k, v in self.__dict__.items()}
+
+
+@dataclass
+class CryptoTakerFeeModel:
+    """Per-fill exchange taker fee for venue-pinned spot crypto (``qty`` may be fractional)."""
+
+    name: str = "crypto_spot_taker"
+
+    def compute(self, side: str, qty: Decimal | int, price: Decimal, exchange: str, trade_date: date) -> CryptoFeeBreakdown:
+        try:
+            sch = CRYPTO_FEE_SCHEDULES[exchange]
+        except KeyError as exc:
+            raise ValueError(f"{self.name} has no fee schedule for {exchange}") from exc
+        fee = money(price * Decimal(qty) * sch.taker_pct * Decimal("0.01"))
+        return CryptoFeeBreakdown(exchange_fee=fee, total=fee, version=sch.version)
+
+
+def charge_model_for(name: str) -> ChargeModel | CryptoTakerFeeModel:
+    if name in CRYPTO_CHARGES_MODELS:
+        return CryptoTakerFeeModel(name)
+    return ChargeModel(name)
+
+
+def describe_crypto_fees() -> list[dict[str, object]]:
+    return [
+        {
+            "model": "crypto_spot_taker", "version": s.version, "exchange": s.exchange, "venue": s.venue,
+            "taker_pct": str(s.taker_pct), "maker_pct": str(s.maker_pct), "currency": "USD",
+            "applied": "taker fee on every simulated fill (market/stop orders take liquidity)",
+            "source_url": s.source_url, "checked": s.checked.isoformat(),
+        }
+        for s in CRYPTO_FEE_SCHEDULES.values()
+    ]

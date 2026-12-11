@@ -9,12 +9,14 @@ import { CSS } from "@dnd-kit/utilities";
 import { GripVertical, LogIn, LogOut, Plus, ShieldAlert, Trash2, Clock, Scale, X } from "lucide-react";
 import type { Condition, Indicator } from "@/lib/api";
 import { cn } from "@/lib/format";
+import { isCryptoSymbol } from "@/lib/crypto";
 import { OPS, templates, uid, type BuilderModel, type Cond, type Side } from "./model";
 import { OperandPicker } from "./OperandPicker";
 
 type Props = { model: BuilderModel; onChange: (m: BuilderModel) => void; indicators: Indicator[]; indicatorsError?: string | null };
 
 export function VisualBuilder({ model, onChange, indicators, indicatorsError }: Props) {
+  const crypto = model.instruments.length > 0 && model.instruments.every(isCryptoSymbol);
   const sensors = useSensors(
     useSensor(PointerSensor, { activationConstraint: { distance: 5 } }),
     useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates }),
@@ -129,11 +131,17 @@ export function VisualBuilder({ model, onChange, indicators, indicatorsError }: 
             <h3 className="mb-3 flex items-center gap-2 text-sm font-semibold"><Scale size={15} className="text-accent" /> Position sizing</h3>
             <div className="grid grid-cols-[1fr_96px] gap-2">
               <select aria-label="Sizing mode" className="input h-9 text-xs" value={model.sizing.mode} onChange={(e) => onChange({ ...model, sizing: { ...model.sizing, mode: e.target.value as BuilderModel["sizing"]["mode"] } })}>
-                <option value="pct_capital">% of capital</option><option value="fixed_qty">Fixed quantity</option><option value="fixed_amount">Fixed amount (₹)</option>
+                <option value="pct_capital">% of capital</option><option value="fixed_qty">Fixed quantity</option><option value="fixed_amount">Fixed amount ({crypto ? "$" : "₹"})</option>
               </select>
               <input aria-label="Sizing value" type="number" step="any" className="input num h-9 text-xs" value={model.sizing.value} onChange={(e) => onChange({ ...model, sizing: { ...model.sizing, value: Number(e.target.value) } })} />
             </div>
           </section>
+          {crypto ? (
+            <section className="panel p-4">
+              <h3 className="mb-3 flex items-center gap-2 text-sm font-semibold"><Clock size={15} className="text-accent" /> Session</h3>
+              <p className="text-xs text-muted">Crypto trades 24x7 (UTC days). No entry window or square-off; quantities may be fractional.</p>
+            </section>
+          ) : (
           <section className="panel p-4">
             <h3 className="mb-3 flex items-center gap-2 text-sm font-semibold"><Clock size={15} className="text-accent" /> Session (IST)</h3>
             <div className="grid grid-cols-3 gap-2">
@@ -145,6 +153,7 @@ export function VisualBuilder({ model, onChange, indicators, indicatorsError }: 
               ))}
             </div>
           </section>
+          )}
         </aside>
       </div>
       <DragOverlay>{activeLabel && <div className="glass px-3 py-2 text-sm shadow-glow">{activeLabel}</div>}</DragOverlay>

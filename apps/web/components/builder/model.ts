@@ -1,8 +1,10 @@
 import type { Condition, Indicator, Operand, StrategyDSL } from "@/lib/api";
+import { isCryptoSymbol } from "@/lib/crypto";
 
 export type Cond = Condition & { __id: string };
 export type Side = "entry" | "exit";
-export interface BuilderModel extends Omit<StrategyDSL, "entry" | "exit"> {
+export interface BuilderModel extends Omit<StrategyDSL, "entry" | "exit" | "session"> {
+  session: NonNullable<StrategyDSL["session"]>;
   entry: Omit<StrategyDSL["entry"], "conditions"> & { conditions: Cond[] };
   exit: Omit<StrategyDSL["exit"], "conditions"> & { conditions: Cond[] };
 }
@@ -25,7 +27,9 @@ export function fromDsl(d: StrategyDSL): BuilderModel {
 
 export function toDsl(m: BuilderModel): StrategyDSL {
   const strip = (cs: Cond[]): Condition[] => cs.map(({ __id: _drop, ...c }) => { void _drop; return c; });
-  return { ...m, schema_version: "1.0", entry: { ...m.entry, conditions: strip(m.entry.conditions) }, exit: { ...m.exit, conditions: strip(m.exit.conditions) } };
+  // Crypto trades 24x7: the IST session window does not apply, so it is left out of the DSL.
+  const crypto = m.instruments.length > 0 && m.instruments.every(isCryptoSymbol);
+  return { ...m, session: crypto ? undefined : m.session, schema_version: "1.0", entry: { ...m.entry, conditions: strip(m.entry.conditions) }, exit: { ...m.exit, conditions: strip(m.exit.conditions) } };
 }
 
 export function defaultParams(ind: Indicator | undefined): Record<string, number | string> {

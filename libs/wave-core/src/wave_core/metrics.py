@@ -4,7 +4,8 @@ Conventions (returned to API clients):
 * Ratios are fractions: cagr 0.12 == 12%, win_rate 0.55 == 55%.
 * max_drawdown is <= 0 (e.g. -0.18 == an 18% peak-to-trough fall).
 * Sharpe/Sortino use daily returns (last equity of each IST trading day),
-  risk-free rate 0, annualised with sqrt(252).
+  risk-free rate 0, annualised with sqrt(252). Spot crypto trades every day,
+  so its runs use UTC calendar days and sqrt(365) (``periods_per_year``).
 * Trade statistics are per round trip (a position, including partial exits).
 * profit_factor is null when there are no losing trades (undefined).
 """
@@ -48,6 +49,7 @@ def compute_metrics(
     last_ts: datetime | None,
     trades: list[TradeRecord],
     total_charges: Decimal,
+    periods_per_year: int = TRADING_DAYS,
 ) -> dict[str, Any]:
     init_f = float(initial)
     net = final - initial
@@ -64,9 +66,9 @@ def compute_metrics(
     if len(r) >= 2:
         sd = float(np.std(r, ddof=1))
         mean = float(np.mean(r))
-        sharpe = mean / sd * math.sqrt(TRADING_DAYS) if sd > 0 else 0.0
+        sharpe = mean / sd * math.sqrt(periods_per_year) if sd > 0 else 0.0
         downside = float(np.sqrt(np.mean(np.minimum(r, 0.0) ** 2)))
-        sortino = mean / downside * math.sqrt(TRADING_DAYS) if downside > 0 else None
+        sortino = mean / downside * math.sqrt(periods_per_year) if downside > 0 else None
 
     rt: OrderedDict[int, Decimal] = OrderedDict()
     for t in trades:

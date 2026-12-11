@@ -109,6 +109,11 @@ export function SyntheticBadge() {
   return <Badge tone="warn">Synthetic data</Badge>;
 }
 
+/** Shown instead of SyntheticBadge when a run used real historical candles from one named exchange. */
+export function RealDataBadge({ venue }: { venue: string }) {
+  return <Badge tone="up">Real data · {venue}</Badge>;
+}
+
 export function Modal({ open, onClose, title, children, footer, wide }: { open: boolean; onClose: () => void; title: string; children: React.ReactNode; footer?: React.ReactNode; wide?: boolean }) {
   const ref = useRef<HTMLDivElement>(null);
   useEffect(() => {

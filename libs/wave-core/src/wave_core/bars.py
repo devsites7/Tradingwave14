@@ -24,6 +24,22 @@ TIMEFRAME_MINUTES: dict[str, int] = {
 }
 
 
+# Real exchange (crypto, 24x7) bars: fixed-length UTC buckets; "1d" is one UTC calendar day.
+# Only crypto instruments may use "4h" (it does not divide the 375-minute NSE session).
+CRYPTO_TIMEFRAME_SECONDS: dict[str, int] = {
+    "1m": 60,
+    "3m": 180,
+    "5m": 300,
+    "10m": 600,
+    "15m": 900,
+    "30m": 1800,
+    "1h": 3600,
+    "4h": 14400,
+    "1d": 86400,
+}
+ALL_TIMEFRAMES: tuple[str, ...] = tuple(dict.fromkeys([*TIMEFRAME_MINUTES, *CRYPTO_TIMEFRAME_SECONDS]))
+
+
 def timeframe_minutes(tf: str) -> int:
     try:
         return TIMEFRAME_MINUTES[tf]
@@ -117,6 +133,41 @@ class Bars:
             }
             for i in range(len(self))
         ]
+
+
+def bars_from_exchange_candles(
+    candles: Iterable[tuple[int, float, float, float, float, float]],
+    timeframe: str,
+    meta: dict[str, Any] | None = None,
+) -> Bars:
+    """Real exchange candles ``(open_time_unix_utc, o, h, l, c, v)`` -> ``Bars`` (``synthetic=False``).
+
+    Times stay in UTC; ``close_ts`` = open + timeframe (a "1d" bar is one UTC calendar day) and ``day_id`` is
+    the UTC date, so daily statistics follow the UTC day. Candles are validated, never repaired or padded.
+    """
+    sec = CRYPTO_TIMEFRAME_SECONDS[timeframe]
+    rows = sorted(candles, key=lambda r: r[0])
+    for r in rows:
+        t, o, h, lo, c, _v = r
+        if t % sec:
+            raise ValueError(f"candle at {t} is not aligned to {timeframe}")
+        if min(o, h, lo, c) <= 0 or h < max(o, c, lo) or lo > min(o, c, h):
+            raise ValueError(f"inconsistent OHLC from exchange at {datetime.fromtimestamp(t, timezone.utc).isoformat()}")
+    ts = [datetime.fromtimestamp(r[0], timezone.utc) for r in rows]
+    step = timedelta(seconds=sec)
+    return Bars(
+        ts=ts,
+        close_ts=[t + step for t in ts],
+        open=np.array([float(r[1]) for r in rows], dtype=np.float64),
+        high=np.array([float(r[2]) for r in rows], dtype=np.float64),
+        low=np.array([float(r[3]) for r in rows], dtype=np.float64),
+        close=np.array([float(r[4]) for r in rows], dtype=np.float64),
+        volume=np.array([float(r[5]) for r in rows], dtype=np.float64),
+        day_id=np.array([t.date().toordinal() for t in ts], dtype=np.int64),
+        timeframe=timeframe,
+        synthetic=False,
+        meta=dict(meta or {}),
+    )
 
 
 def _as_ist(t: Any) -> datetime:

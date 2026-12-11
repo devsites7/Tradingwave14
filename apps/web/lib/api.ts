@@ -40,7 +40,8 @@ export interface StrategyDSL {
     partial_booking: PartialBooking[];
   };
   sizing: { mode: "pct_capital" | "fixed_qty" | "fixed_amount"; value: number };
-  session: { start: string; end: string; square_off: string };
+  /** Indian intraday window (IST). Omitted for crypto, which trades 24x7. */
+  session?: { start: string; end: string; square_off: string } | null;
 }
 export interface Strategy {
   id: string;
@@ -91,9 +92,12 @@ export interface AiUsage { day: string; limits: AiStatus["limits"]; user: { toda
 
 export interface IndicatorParam { name: string; type: string; default: number | string }
 export interface Indicator { name: string; label: string; params: IndicatorParam[]; outputs: string[] }
-export interface Instrument { symbol: string; exchange: string; segment: string; lot_size: number; tick_size: number }
+export interface Instrument {
+  symbol: string; exchange: string; segment: string; lot_size: number; tick_size: number;
+  currency?: string; synthetic?: boolean; data_source?: string; venue?: string; product?: string; qty_step?: string;
+}
 export interface Bar { ts: string | number; o: number; h: number; l: number; c: number; v: number }
-export type ChargesModel = "india_equity_intraday" | "india_equity_delivery" | "india_fno_futures";
+export type ChargesModel = "india_equity_intraday" | "india_equity_delivery" | "india_fno_futures" | "crypto_spot_taker";
 export interface BacktestRequest {
   strategy_id: string; symbol: string; timeframe: string; start: string; end: string;
   capital: number; slippage_bps: number; charges_model: ChargesModel;
@@ -119,6 +123,11 @@ export interface Backtest {
   trades?: Trade[];
   result_hash?: string | null;
   synthetic?: boolean;
+  /** "synthetic" | "coinbase" | "kraken" */
+  data_source?: string;
+  currency?: string;
+  data?: { venue?: string; first_bar?: string; last_bar?: string; bar_count?: number; missing_intervals?: number; [k: string]: unknown } | null;
+  disclaimer?: string;
   error?: string | null;
 }
 export interface PaperAccount { id: string; name: string; virtual_capital: number; cash?: number; equity?: number; created_at?: string }

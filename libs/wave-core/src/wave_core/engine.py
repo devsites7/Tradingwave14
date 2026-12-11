@@ -20,6 +20,10 @@ Execution semantics (documented contract, enforced by tests)
    closed at the close of the first bar whose close time >= square_off.
 6. One position per strategy instance; no pyramiding in DSL v1.
 7. Money is Decimal; charges come from the versioned charge model on each fill.
+8. Quantities are whole lots (``int``) unless ``EngineConfig.qty_step`` is set
+   (spot crypto): then they are ``Decimal`` multiples of ``qty_step``, floored
+   (never rounded up), and orders below the exchange minimum size/value are not
+   placed. With ``qty_step`` unset every code path is the integer one.
 """
 
 from __future__ import annotations
@@ -32,7 +36,7 @@ from typing import Any
 import numpy as np
 
 from .bars import Bars
-from .charges import ChargeBreakdown, ChargeModel
+from .charges import ChargeBreakdown, CryptoFeeBreakdown, charge_model_for
 from .dsl import Condition, ConditionGroup, IndicatorOperand, PriceOperand, StrategyDSL, ValueOperand
 from .indicators import compute, get_spec
 from .indicators.core import shift as shift_series
@@ -56,6 +60,21 @@ class EngineConfig:
     tick_size: Decimal
     charges_model: str
     slippage_bps: Decimal = Decimal("0")
+    qty_step: Decimal | None = None  # fractional quantities (crypto); None = integer lots
+    min_qty: Decimal | None = None  # exchange minimum order size (base units)
+    min_notional: Decimal | None = None  # exchange minimum order value (quote currency)
+
+
+Qty = int | Decimal
+
+
+def qty_out(q: Qty) -> int | float:
+    """JSON form of a quantity: ints unchanged (Indian lots), Decimals as floats (crypto)."""
+    return q if isinstance(q, int) else float(q)
+
+
+def _qty_in(v: Any) -> Qty:
+    return v if isinstance(v, int) else Decimal(str(v))
 
 
 @dataclass
@@ -69,8 +88,8 @@ class Portfolio:
 class Position:
     id: int
     direction: int  # +1 long, -1 short
-    qty: int
-    initial_qty: int
+    qty: Qty
+    initial_qty: Qty
     entry_price: Decimal
     entry_ts: str
     entry_charges: Decimal
@@ -107,7 +126,7 @@ class RuntimeState:
         pend = d.get("pending")
         return cls(
             position=Position(
-                id=pos["id"], direction=pos["direction"], qty=pos["qty"], initial_qty=pos["initial_qty"],
+                id=pos["id"], direction=pos["direction"], qty=_qty_in(pos["qty"]), initial_qty=_qty_in(pos["initial_qty"]),
                 entry_price=Decimal(pos["entry_price"]), entry_ts=pos["entry_ts"],
                 entry_charges=Decimal(pos["entry_charges"]), entry_charges_left=Decimal(pos["entry_charges_left"]),
                 stop=Decimal(pos["stop"]) if pos["stop"] is not None else None,
@@ -124,12 +143,12 @@ class RuntimeState:
 class Fill:
     ts: str
     side: str  # "buy" | "sell"
-    qty: int
+    qty: Qty
     price: Decimal
     order_type: str  # "market" | "stop" | "limit"
     reason: str
     position_id: int
-    charges: ChargeBreakdown
+    charges: ChargeBreakdown | CryptoFeeBreakdown
 
 
 @dataclass(frozen=True)
@@ -138,7 +157,7 @@ class TradeRecord:
     entry_ts: str
     exit_ts: str
     side: str  # "long" | "short"
-    qty: int
+    qty: Qty
     entry: Decimal
     exit: Decimal
     gross_pnl: Decimal
@@ -149,7 +168,7 @@ class TradeRecord:
     def to_dict(self) -> dict[str, Any]:
         return {
             "position_id": self.position_id, "entry_ts": self.entry_ts, "exit_ts": self.exit_ts,
-            "side": self.side, "qty": self.qty, "entry": float(self.entry), "exit": float(self.exit),
+            "side": self.side, "qty": qty_out(self.qty), "entry": float(self.entry), "exit": float(self.exit),
             "gross_pnl": float(self.gross_pnl), "charges": float(self.charges), "pnl": float(self.pnl),
             "reason": self.reason,
         }
@@ -244,7 +263,10 @@ class StrategyEngine:
         self.bars = bars
         self.cfg = config
         self.signals = SignalEvaluator(dsl, bars)
-        self.charges = ChargeModel(config.charges_model)
+        self.charges = charge_model_for(config.charges_model)
+        self.fractional = config.qty_step is not None
+        # smallest quantity that can remain open after a partial booking
+        self.unit: Qty = config.qty_step if config.qty_step is not None else config.lot_size
         self.direction = 1 if dsl.entry.side == "long" else -1
         sess = dsl.session
         self.intraday = bool(sess and sess.square_off)
@@ -274,7 +296,10 @@ class StrategyEngine:
             return round_to_tick(price * (1 + bps / BPS), self.cfg.tick_size, "up")
         return round_to_tick(price * (1 - bps / BPS), self.cfg.tick_size, "down")
 
-    def _lot_floor(self, q: Decimal | int) -> int:
+    def _lot_floor(self, q: Decimal | int) -> Qty:
+        step = self.cfg.qty_step
+        if step is not None:
+            return (D(q) / step).to_integral_value(rounding=ROUND_FLOOR) * step
         lot = self.cfg.lot_size
         n = int(D(q).to_integral_value(rounding=ROUND_FLOOR))
         return (n // lot) * lot
@@ -287,12 +312,18 @@ class StrategyEngine:
             return False
         return not (self.square_off and t >= self.square_off)
 
-    def size(self, price: Decimal, cash: Decimal) -> int:
+    def _below_minimum(self, qty: Qty, price: Decimal) -> bool:
+        if not self.fractional:
+            return False
+        c = self.cfg
+        return bool((c.min_qty is not None and qty < c.min_qty) or (c.min_notional is not None and qty * price < c.min_notional))
+
+    def size(self, price: Decimal, cash: Decimal) -> Qty:
         z = self.dsl.sizing
         v = D(z.value)
         lot = self.cfg.lot_size
         if z.mode == "fixed_qty":
-            q = Decimal(int(v))
+            q = v if self.fractional else Decimal(int(v))
         elif z.mode == "lots":
             q = Decimal(int(v) * lot)
         elif z.mode == "pct_capital":
@@ -305,9 +336,12 @@ class StrategyEngine:
         qty = self._lot_floor(q)
         # No leverage in v1: notional (plus a 0.5% buffer for charges) must fit in cash.
         affordable = self._lot_floor(cash / (price * Decimal("1.005"))) if cash > 0 else 0
-        return max(0, min(qty, affordable))
+        out = max(0, min(qty, affordable))
+        if self.fractional and (out <= 0 or self._below_minimum(out, price)):
+            return 0
+        return out
 
-    def _fill(self, ts: str, side: str, qty: int, price: Decimal, otype: str, reason: str, pid: int, pf: Portfolio) -> Fill:
+    def _fill(self, ts: str, side: str, qty: Qty, price: Decimal, otype: str, reason: str, pid: int, pf: Portfolio) -> Fill:
         day = datetime.fromisoformat(ts).date()
         ch = self.charges.compute(side, qty, price, self.cfg.exchange, day)
         notional = price * qty
@@ -321,7 +355,10 @@ class StrategyEngine:
         price = self._slip(raw, side)
         qty = self.size(price, pf.cash)
         if qty <= 0:
-            out.notes.append(f"{self._ts(i)} entry skipped: insufficient capital for one lot")
+            if self.fractional:
+                out.notes.append(f"{self._ts(i)} entry skipped: size below the exchange minimum order or insufficient capital")
+            else:
+                out.notes.append(f"{self._ts(i)} entry skipped: insufficient capital for one lot")
             return
         pid = st.next_position_id
         st.next_position_id += 1
@@ -339,7 +376,7 @@ class StrategyEngine:
             best_price=price,
         )
 
-    def _exit(self, st: RuntimeState, pf: Portfolio, out: BarOutcome, ts: str, qty: int, price: Decimal,
+    def _exit(self, st: RuntimeState, pf: Portfolio, out: BarOutcome, ts: str, qty: Qty, price: Decimal,
               otype: str, reason: str) -> None:
         pos = st.position
         assert pos is not None and 0 < qty <= pos.qty
@@ -398,7 +435,9 @@ class StrategyEngine:
             if (h >= level) if d == 1 else (lo <= level):
                 pos.partial_done.append(k)
                 q = self._lot_floor(Decimal(pos.initial_qty) * qpct / HUNDRED)
-                q = min(q, pos.qty - self.cfg.lot_size) if pos.qty > self.cfg.lot_size else 0
+                q = min(q, pos.qty - self.unit) if pos.qty > self.unit else 0
+                if q > 0 and self.fractional and (self._below_minimum(q, level) or self._below_minimum(pos.qty - q, level)):
+                    q = 0  # the exchange would reject an order (or leave a remainder) below its minimum
                 if q > 0:
                     gapped = gap_check and ((o >= level) if d == 1 else (o <= level))
                     self._exit(st, pf, out, ts, q, o if gapped else level, "limit", f"partial_{_num(at)}pct")

@@ -53,7 +53,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         title="TradingWave API",
         version=__version__,
         description=(
-            "Strategy/backtest market data is **synthetic**; the public market gateway (/market/*, /news, /calendar) serves real provider data only, labelled live/delayed, or an explicit awaiting-feed state; broker accounts (Angel One) link **read-only**; live trading is **disabled** "
+            "Strategy/backtest market data is **synthetic** for Indian instruments and **real historical exchange candles** (Coinbase Exchange / Kraken public REST, venue-pinned) for crypto; the public market gateway (/market/*, /news, /calendar) serves real provider data only, labelled live/delayed, or an explicit awaiting-feed state; broker accounts (Angel One) link **read-only**; live trading is **disabled** "
             "(403) pending the regulatory gate; "
             "WaveAI agents use an LLM only when a provider key is configured server-side, otherwise rule-based; "
             "AI tools are read-only except confirmed drafts, backtests and paper deployments."
@@ -91,7 +91,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             "engine": ENGINE_VERSION,
             "db": "ok" if db_ok else "unavailable",
             "env": settings.env,
-            "market_data": "synthetic",  # strategy/backtest bars; the public portal uses the market gateway below
+            "market_data": "synthetic",  # Indian strategy/backtest bars; the public portal uses the market gateway below
+            "crypto_backtest_data": "real (coinbase, kraken public REST)",
             "market_gateway": "/market/health",
             "live_trading": False,
             "broker_accounts": "read-only",

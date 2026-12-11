@@ -3,6 +3,15 @@ export const inr = (n: number | null | undefined, digits = 0) =>
     ? "—"
     : new Intl.NumberFormat("en-IN", { style: "currency", currency: "INR", maximumFractionDigits: digits, minimumFractionDigits: digits }).format(n);
 
+export const usd = (n: number | null | undefined, digits = 2) =>
+  n === null || n === undefined || Number.isNaN(n)
+    ? "—"
+    : new Intl.NumberFormat("en-US", { style: "currency", currency: "USD", maximumFractionDigits: digits, minimumFractionDigits: digits }).format(n);
+
+/** Currency-aware money: USD for crypto runs, INR otherwise. */
+export const money = (n: number | null | undefined, currency: string | null | undefined, digits?: number) =>
+  currency === "USD" ? usd(n, digits ?? 2) : inr(n, digits ?? 0);
+
 export const num = (n: number | null | undefined, digits = 2) =>
   n === null || n === undefined || Number.isNaN(n) ? "—" : new Intl.NumberFormat("en-IN", { maximumFractionDigits: digits, minimumFractionDigits: digits }).format(n);
 

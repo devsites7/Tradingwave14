@@ -11,6 +11,7 @@ import { CodeTab } from "@/components/builder/CodeTab";
 import { ValidationPanel } from "@/components/builder/ValidationPanel";
 import { fromDsl, toDsl, TIMEFRAMES, type BuilderModel } from "@/components/builder/model";
 import { InstrumentSearch, instrumentKey } from "@/components/InstrumentSearch";
+import { CRYPTO_TIMEFRAMES, isCryptoSymbol } from "@/lib/crypto";
 import { ErrorBox, Loading, Tabs } from "@/components/ui";
 
 type Tab = "visual" | "ai" | "code";
@@ -143,7 +144,7 @@ function Editor() {
       <div className="panel mb-5 flex flex-wrap items-center gap-4 p-3">
         <label className="flex items-center gap-2 text-xs text-subtle">Timeframe
           <select className="input h-8 w-20 px-2 py-0 text-xs" value={model.timeframe} onChange={(e) => setModel({ ...model, timeframe: e.target.value })}>
-            {Array.from(new Set([...TIMEFRAMES, model.timeframe])).map((t) => <option key={t}>{t}</option>)}
+            {Array.from(new Set([...(model.instruments.length > 0 && model.instruments.every(isCryptoSymbol) ? CRYPTO_TIMEFRAMES : TIMEFRAMES), model.timeframe])).map((t) => <option key={t}>{t}</option>)}
           </select>
         </label>
         <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1.5">
