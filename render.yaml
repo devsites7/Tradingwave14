@@ -19,6 +19,8 @@ services:
       - key: DATA_ENCRYPTION_KEY
         generateValue: true
       - key: CORS_ORIGINS
-        value: https://devcog25777.github.io,https://devcog777.github.io,http://localhost:3000
+        value: https://devsites7.github.io,http://localhost:3000
       - key: LIVE_TRADING_ENABLED
         value: "false"
+      - key: MARKET_STREAM_ALLOWED_ORIGINS
+        value: https://devsites7.github.io,http://localhost:3000

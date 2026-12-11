@@ -28,7 +28,7 @@ class Settings(BaseSettings):
     jwt_ttl_minutes: int = Field(60, alias="JWT_TTL_MINUTES")
     mfa_token_ttl_minutes: int = Field(5, alias="MFA_TOKEN_TTL_MINUTES")
     data_encryption_key: str = Field(_DEV_DATA_KEY, alias="DATA_ENCRYPTION_KEY")
-    cors_origins: str = Field("http://localhost:3000,http://127.0.0.1:3000,https://devcog25777.github.io,https://devcog777.github.io", alias="CORS_ORIGINS")
+    cors_origins: str = Field("http://localhost:3000,http://127.0.0.1:3000,https://devsites7.github.io,https://devcog25777.github.io,https://devcog777.github.io", alias="CORS_ORIGINS")
     redis_url: str | None = Field(None, alias="REDIS_URL")
     rate_limit_enabled: bool = Field(True, alias="RATE_LIMIT_ENABLED")
     rate_limit_default: int = Field(600, alias="RATE_LIMIT_PER_MINUTE")
