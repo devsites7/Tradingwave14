@@ -5,7 +5,7 @@ import {
   ArrowRight, Blocks, Bot, BrainCircuit, CandlestickChart, FlaskConical, Gauge, LineChart, Lock, PlugZap,
   Rocket, ScanSearch, ShieldCheck, SlidersHorizontal, Sparkles, TerminalSquare, Wallet,
 } from "lucide-react";
-import { HeroVisual } from "@/components/marketing/HeroVisual";
+import { MarketsInMotion } from "@/components/market/MarketsInMotion";
 import { SiteFooter, SiteHeader } from "@/components/marketing/SiteChrome";
 import { PricingPlans } from "@/components/marketing/PricingPlans";
 
@@ -71,7 +71,7 @@ export function PlatformOverview() {
               </motion.dl>
             </div>
             <motion.div initial={{ opacity: 0, scale: 0.97 }} animate={{ opacity: 1, scale: 1 }} transition={{ duration: 0.7, ease: [0.22, 1, 0.36, 1] }}>
-              <HeroVisual />
+              <MarketsInMotion defaultId="BTCUSD" height={380} />
             </motion.div>
           </div>
         </section>

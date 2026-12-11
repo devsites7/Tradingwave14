@@ -7,7 +7,6 @@ import { cn } from "@/lib/format";
 import { fmtPct, fmtPrice, useMarketSubscription, useQuote } from "@/lib/market";
 import { FlashNumber, StatusBadge } from "@/components/market/Status";
 import { useSessions, SessionChip } from "@/components/market/Sessions";
-import { CandleField } from "./CandleField";
 import { RotatingWords, SplitReveal } from "./Kinetic";
 
 const PULSE = ["BTCUSD", "ETHUSD", "NIFTY50", "SPX", "EURUSD", "USDINR"];
@@ -62,7 +61,6 @@ export function Hero() {
     <section className="noise relative isolate overflow-hidden">
       <div className="absolute inset-0 -z-20 bg-[radial-gradient(80%_60%_at_50%_-10%,rgb(var(--accent-2)/0.16),transparent_60%),radial-gradient(50%_40%_at_90%_30%,rgb(var(--accent)/0.12),transparent_70%)]" aria-hidden />
       <div className="grid-bg absolute inset-0 -z-10 [mask-image:radial-gradient(75%_65%_at_50%_35%,black,transparent)]" aria-hidden />
-      <CandleField className="absolute inset-x-0 bottom-0 -z-10 h-[78%] w-full opacity-70 [mask-image:linear-gradient(to_top,transparent,black_30%,black_70%,transparent)]" />
       <div className="mx-auto grid max-w-[1440px] items-center gap-14 px-5 pb-20 pt-14 md:px-8 lg:grid-cols-[1.25fr_0.9fr] lg:pb-28 lg:pt-24">
         <div>
           <motion.div initial={reduce ? false : { opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.6, ease: EASE }}
@@ -80,9 +78,6 @@ export function Hero() {
             <Link href="/markets" className="btn-primary group h-12 px-6 text-[15px]">Explore Markets <ArrowRight size={16} className="transition group-hover:translate-x-0.5" /></Link>
             <Link href="/signup" className="btn-ghost h-12 px-6 text-[15px]">Create Free Account</Link>
           </motion.div>
-          <motion.p initial={reduce ? false : { opacity: 0 }} animate={{ opacity: 1 }} transition={{ duration: 0.8, delay: 1.1 }} className="mt-6 flex items-center gap-2 text-[11px] text-subtle">
-            <StatusBadge status="illustrative" /> The moving candlesticks behind this text are a decorative animation, not market data.
-          </motion.p>
         </div>
         <motion.div initial={reduce ? false : { opacity: 0, y: 24, scale: 0.98 }} animate={{ opacity: 1, y: 0, scale: 1 }} transition={{ duration: 1, ease: EASE, delay: 0.4 }}>
           <MarketPulse />
